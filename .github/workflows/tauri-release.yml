@@ -101,7 +101,7 @@ jobs:
       # 构建 NSIS 安装包并用私钥（及其密码，均来自 GitHub Secrets）为更新包签名；安装包、.sig 和 latest.json 上传到 tag 对应的 Release。
       # Release 先建成预发布：Android 也上传完、publish job 改为正式版之前，客户端的更新地址 releases/latest/download/… 不会指向它。
       # package.json 没有 tauri 脚本，需指定 tauriScript；--config 与 npm run tauri:build 相同，合并打包用的 externalBin 与 resources
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -112,7 +112,7 @@ jobs:
           releaseBody: ${{ needs.check.outputs.body }}
           releaseDraft: false
           prerelease: true
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           updaterJsonPreferNsis: true
           tauriScript: npx tauri
           args: --config src-tauri/tauri.bundle.conf.json
