@@ -182,10 +182,7 @@ Rust 按 `std` → 第三方 crate → 工作区 crate → `crate::` / `super::`
 
 ## 注释与语言
 
-- 代码注释使用**中文**。
-- UI 文案默认中文，使用中文标点（，。“”）。
-  - 引号：中文句中的设备名用「」；界面弹窗中的路径和界面中“设置 → 某页”这类位置用「」（加粗显示）；命令行与后台服务文字中的路径、文件名用英文直引号 `"…"`，便于复制到命令中；设置项名、类型名等其他名称用“”。
-  - 句号：胶囊通知、空状态、状态行、按钮旁的简短提示等只有一句的提示不加句末句号，后台服务返回的一句话错误显示在胶囊通知中时也去掉；两句以上的说明、弹窗正文、设置说明照常用句号。
+- 代码注释使用**中文**，与项目现有风格保持一致。
 - 注释应简洁，说明“为什么”而非“做了什么”——除非逻辑复杂不易一眼看出。代码本身能说清的不写注释。
 - 注释只描述代码现在的样子，读者是以后看代码的人，不是这次的审查者。不要写：
   - 开发过程：改动前是什么样、修了什么问题、哪轮审查发现的、“新增”“改为”“不再”“之前”这类相对说法；
@@ -195,10 +192,26 @@ Rust 按 `std` → 第三方 crate → 工作区 crate → `crate::` / `super::`
   - 对不会发生的情况的辩解，或已删除代码的去向。
 - 涉及实测数据的取舍（例如为什么 CPU 关闭 Flash Attention、为什么 GPU 用默认精度设置），注释只写结论和关键数字，如“Vulkan 上 1120 档不开 Flash Attention 会算错”，不写测试经过和日期。
 
+## 界面与文案
+
+- 界面默认中文，使用中文标点（，。“”）。文案简短、书面、自然，同一概念使用同一名称，保留常见专业术语（如 Token、百分号编码），不把专业词硬改别扭，也不附带科普；引导优先放在占位符或示例中。
+- 统一用词：后台服务、内容识别／识别进程、图片与音视频模型／文字模型、匹配度、建立索引、检测、找相似、屏蔽（不用核心进程、推理、多模态模型、相关度、自检、拉黑）。
+- README、发布说明和界面文案只写功能及必要配置，避免长篇解释、内部实现和免责声明。
+- 引号：中文句中的设备名、界面弹窗中的路径和「设置 → 某页」这类入口用「」（界面入口加粗显示）；GitHub 模板等 Markdown 中加粗入口使用 `<b>「设置 → 高级」</b>`（避免 `**…**` 紧接中文标点与汉字无法闭合）；命令行与后台服务文字中的路径、文件名用英文直引号 `"…"`；设置项名、类型名等其他名称用“”。
+- 句号：胶囊通知、空状态、状态行、气泡提示和按钮旁的简短单句提示省略末尾句号（后台服务返回的一句话错误显示在胶囊通知中时也去掉）；两句以上的说明、弹窗正文和设置描述保留句号。
+- 提示使用 `HoverTip`、`ViewportTooltip` 等已有气泡组件，不使用原生 `title`。设置说明直接放在标签下，描述数值时使用“此值”。
+- 数字输入越界时显示气泡，失焦恢复已保存值。
+- 弹窗正文分成短段落（`\n\n`，`whitespace-pre-line`）；内容增长时用 `scrollbar-gutter: stable` 避免布局跳动。
+- 沿用 SVG 图标、紧凑对齐的列、统一按钮颜色和卡片布局，短标签避免无意义的省略号。
+- 错误与校验提示保持中性，简洁说明情况和解决办法，不指责说教；非真正错误直接静默处理。
+- AI 品牌图标使用 lobe-icons 技能，将 SVG 路径内联到 `src/components/icons.tsx` 并保留 MIT 许可说明，不直接安装 `@lobehub/icons`。
+
 ## 架构约束
 
 - **依赖协议**：只引入 MIT、Apache 2.0、BSD、ISC、Zlib、公有领域等宽松协议的依赖，**不引入 GPL / AGPL**。新增依赖前先确认协议；第三方许可清单 `src/assets/third-party-notices.txt` 是提交进仓库的生成文件，在“设置 → 关于 → 第三方许可”中显示（Windows 与 Android 相同），Rust 或前端依赖变化后运行 `npm run notices` 重新生成并一起提交；Rust 依赖中出现新的宽松协议时先确认，再加入 `about.toml` 的 `accepted`；npm 包中没有许可文件时生成会失败，需从上游仓库对应版本取许可原文放进 `third-party-licenses/npm/`。Tauri 等带进来的 MPL-2.0 间接依赖（未修改）可以接受，许可清单中注明其源码位置。ffmpeg 只用 LGPL 构建，以独立可执行文件调用。
 - **版本钉死**：Rust 依赖写精确版本（`=x.y.z`）；前端依赖按常规写法即可，由 `package-lock.json` 锁定。llama.cpp 与 Xberg 升级时必须单独提交，并在提交说明中写明看过的更新日志要点；llama.cpp 升级必须用黄金向量（`assets/golden/`）对比新旧向量（余弦 ≥ 0.9999 视为一致），一致时登记为兼容空间，不一致时按向量空间变化重建；Xberg 升级后快照变化需人工审阅。
+- **双端推理与模型策略**：Windows 端走 llama.cpp（GGUF Q8），Android 端走 LiteRT-LM（NPU 优先，其次 GPU、CPU）；两端向量空间不同，各自独立建索引、不做跨端代算。手机端图片默认 140 档，NPU 机型不预下载通用版（NPU 失效时再降级下载），高通 QNN 运行库按需从 Maven Central 下载、不打进 APK。
+- **内容边界**：不做代码文件语义索引；视频保留音视频交错窗口；长图保留缩放整图加切片向量。
 - **llama.cpp FFI**：只在 `rummage-llama` 中调用 C 接口（`llama.h`、`mtmd.h`、`ggml-backend.h`），签名以 `third_party/llama.cpp/<标签>/` 中的头文件快照为准（当前 b11461，不是 master 分支）。其他 crate 只通过 `rummage-embed` 的接口使用推理。
 - **推理参数**：任务前缀、精度设置（**Flash Attention 必须显式设置**，llama 上下文与 mtmd 都要设，不用默认的 `AUTO`：CPU 后端关闭，黄金向量按关闭计算；GPU 后端打开，否则 1120 档在 Vulkan 上算错，且更慢、更占显存；Windows 的 Vulkan 后端其余用默认精度设置）、视觉 token 档位、截断后重新归一化等规则集中在 `rummage-embed` 中实现，不要在调用处拼前缀、改上下文参数或自行截断向量。
 - **GPU 后端**：未经自检的 GPU 后端只能在可强行结束的子进程中初始化；设备丢失立即屏蔽，同一会话不重试。
@@ -210,7 +223,7 @@ Rust 按 `std` → 第三方 crate → 工作区 crate → `crate::` / `super::`
 - **Tauri 命令与权限**：新增命令时，同步在 `src-tauri/permissions/*.toml` 中加入对应模块的权限，并确认 `capabilities/default.json` 只授予需要的权限。不要向前端开放任意路径读写或打开的命令。
 - **新增较大功能**时，优先拆成独立模块（Rust 模块 / lib 函数 + hook + 组件），而非全部塞进现有大文件。
 - 组件或单个 Rust 源文件超过 800 行时，考虑按逻辑边界拆分。
-- **平台代码**：Windows / Android 专有实现用 `#[cfg(target_os = "...")]` 隔离在平台模块中，公共逻辑不得直接调用平台 API。非 Windows 平台的占位实现只用于编译和测试，必须能编译通过并有合理行为。
+- **平台代码**：Windows / Android 专有实现用 `#[cfg(target_os = "...")]` 隔离在平台模块中，公共逻辑不得直接调用平台 API。非 Windows 平台的占位实现只用于编译和测试，必须能编译通过并有合理行为。Android 端面向通用系统设计，不做针对特定机型或定制 ROM 的专属适配与测试。
 
 ## 发布版本升级
 
@@ -232,13 +245,13 @@ Rust 按 `std` → 第三方 crate → 工作区 crate → `crate::` / `super::`
   - `RELEASE.md` 标题中的版本号和日期。
   - `tauri.conf.json` 直接引用 `package.json`；Android 的 `versionCode` 由版本号自动计算，均无需修改。
 - 客户端更新包由 `tauri build` 用私钥签名（`TAURI_SIGNING_PRIVATE_KEY`，私钥设有密码，需同时提供 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`；GitHub Secrets 中两者都要设置，本机打包时以环境变量传入，密码不得写进任何文件或提交）。私钥不得提交进仓库。
-- Android APK 的签名密钥库与密码只存在 GitHub Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）和离线备份中，不得提交进仓库。
+- Android APK 的签名密钥库与密码只存在 GitHub Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）和离线备份中，不得提交进仓库。设置 GitHub Secrets 时避免网页端粘贴（易混入前导制表符）与 PowerShell 5.1 管道（会追加 CRLF 破坏 Base64）；文件类 Secret 用保留精确字节的方式写入（如 Bash 下 `base64 -w0 <file> | gh secret set ...` 或 `gh secret set NAME < <file>`）。
 - 发布的 Release 中必须包含：Windows 安装包、对应的 `.sig` 和 `latest.json`；Android 的 `Rummage_<版本>_android-arm64.apk`（正式密钥签名）和 `android.json`（`version`、`url`、`sha256`、`size`）。缺少任一项时，对应平台的应用内更新会提示找不到更新包。
 - 本机构建并签名 release APK（核对发布产物时用；环境变量同上方“Android 调试包”，另设 `ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`；密钥库放在仓库外，用完删除产物）：
   1. `npx tauri android build --target aarch64 --apk`，得到未签名的 `src-tauri\gen\android\app\build\outputs\apk\universal\release\app-universal-release-unsigned.apk`。
   2. `%ANDROID_HOME%\build-tools\<版本>\zipalign -P 16 -f 4 <未签名 APK> aligned.apk`（必须在签名之前）。
   3. `apksigner sign --ks <密钥库> --ks-pass env:ANDROID_KEYSTORE_PASSWORD --ks-key-alias <别名> --key-pass env:ANDROID_KEY_PASSWORD --v4-signing-enabled false --out Rummage_<版本>_android-arm64.apk aligned.apk`，再运行 `apksigner verify --verbose <APK>`。
-- 推送 `v版本号` tag 会触发 `.github/workflows/tauri-release.yml`（只由推送 tag 触发，不提供为已有 tag 手动重新构建的入口；已发布版本有问题时发布新版本修复）：校验 tag 与 `package.json`、Cargo 工作区版本一致，构建或获取并校验 llama.cpp 与 ffmpeg 等第三方二进制，并行构建 Windows 的 NSIS 安装包（`windows` job，Release 先建成预发布）和签名的 Android APK 与 `android.json`（`android` job，NDK 与 build-tools 的版本钉在工作流中）。两者都成功后，`publish` job 上传 APK 与 `android.json`，用 `gh release edit` 把 Release 的标题设为 tag、正文设为 `RELEASE.md` 中对应版本的段落，并设为正式版；任一平台失败时 Release 停在预发布，客户端看不到它，发布新版本修复。因此先在 `RELEASE.md` 写好该版本再打 tag；不要预先手动创建草稿 Release（tauri-action 查找已有 Release 时不匹配草稿，会另建一个），之后也不要把 Release 改为草稿或预发布，否则客户端的更新地址（`releases/latest/download/` 下的 `latest.json`、`android.json`）找不到它。
+- 推送 `v版本号` tag 会触发 `.github/workflows/tauri-release.yml`（只由推送 tag 触发，不提供为已有 tag 手动重新构建的入口；单平台构建偶发失败时可在整次 run 结束后用 `gh run rerun <id> --failed` 重跑，代码或工作流有改动时发布新版本修复）：校验 tag 与 `package.json`、Cargo 工作区版本一致，构建或获取并校验 llama.cpp 与 ffmpeg 等第三方二进制，并行构建 Windows 的 NSIS 安装包（`windows` job，Release 先建成预发布）和签名的 Android APK 与 `android.json`（`android` job，NDK 与 build-tools 的版本钉在工作流中）。两者都成功后，`publish` job 上传 APK 与 `android.json`，用 `gh release edit` 把 Release 的标题设为 tag、正文设为 `RELEASE.md` 中对应版本的段落，并设为正式版；任一平台失败时 Release 停在预发布，客户端看不到它，发布新版本修复。因此先在 `RELEASE.md` 写好该版本再打 tag；不要预先手动创建草稿 Release（`tauri-apps/tauri-action` 查找已有 Release 时不匹配草稿，会另建一个），之后也不要把 Release 改为草稿或预发布，否则客户端的更新地址（`releases/latest/download/` 下的 `latest.json`、`android.json`）找不到它。
 - 存放 ffmpeg 镜像的 `deps` Release（`scripts/fetch-ffmpeg.ps1` 先从这里下载）必须是预发布，否则它会成为最新 Release，`latest.json` 返回 404。
 - 修改 `src-tauri/windows/installer.nsi`（基于 Tauri 内置模板的自定义 NSIS 模板，改动处以“Rummage：”注释标出）或升级 `@tauri-apps/cli` 时，需对照新版内置模板同步，并在本机用 `npm run tauri:build` 构建后实测安装、覆盖安装、应用内更新和卸载（含勾选与不勾选“删除应用数据”）。
 - 更新后全局搜索旧版本号，确认没有遗漏仍需同步的位置；历史发布记录中的旧版本号不需要修改。
