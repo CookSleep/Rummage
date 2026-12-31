@@ -1,0 +1,184 @@
+{
+  "locales": {
+    "zh-CN": {
+      "acceptLanguage": "zh-CN,zh",
+      "suffix": ".jpg",
+      "pcFolders": {
+        "screenshots": "D:\\示例\\截图",
+        "videos": "D:\\示例\\视频",
+        "documents": "D:\\示例\\文档"
+      },
+      "mbFolders": {
+        "screenshots": "/storage/emulated/0/Download/示例/截图",
+        "videos": "/storage/emulated/0/Download/示例/视频",
+        "documents": "/storage/emulated/0/Download/示例/文档"
+      },
+      "cookingQuery": "做饭",
+      "longQuery": "炒糖色需要注意什么",
+      "docQuery": "搬家",
+      "docName": "搬家清单.txt",
+      "docText": "搬家清单（新家：11 月 1 日交钥匙）\n\n提前两周\n- 预约搬家公司，确认是否需要拆装床和衣柜\n- 宽带和燃气办理迁移，电表读数拍照留存\n- 不要的旧书和衣服捐掉，二手平台挂出旧书桌\n\n提前一周\n- 整理厨房，易碎的碗盘用报纸包好，箱子外面写“易碎”",
+      "recipe": {
+        "title": "家常红烧排骨（新手也能做）",
+        "meta": "厨房小记 · 阅读约 4 分钟",
+        "ingredientsTitle": "【食材】",
+        "ingredientsBody": "猪肋排 500 克、生姜 3 片、葱 2 根、八角 1 个、冰糖 15 克、生抽 2 勺、老抽 1 勺、料酒 1 勺。",
+        "stepsBefore": [
+          {
+            "title": "【步骤 1】",
+            "body": "排骨冷水下锅，加姜片和料酒焯水，水开后撇去浮沫，捞出用温水冲洗干净。"
+          },
+          {
+            "title": "【步骤 2】",
+            "body": "锅里放少许油，小火放入冰糖，慢慢炒到枣红色并冒小泡。"
+          },
+          {
+            "title": "【步骤 3】",
+            "body": "倒入排骨快速翻炒，让每块都裹上糖色。"
+          }
+        ],
+        "stepsHit": [
+          {
+            "title": "【步骤 4】",
+            "body": "加入葱段、姜片、八角，再加生抽、老抽和料酒炒香。"
+          },
+          {
+            "title": "【步骤 5】",
+            "body": "倒入没过排骨的热水，大火烧开后转小火炖 40 分钟。"
+          },
+          {
+            "title": "【步骤 6】",
+            "body": "开大火收汁，汤汁浓稠发亮即可出锅，撒上葱花。"
+          },
+          {
+            "title": "【小贴士】",
+            "body": "焯水一定要用冷水下锅；炒糖色时火要小，炒糊会发苦；炖的时候不要中途加冷水。"
+          }
+        ],
+        "likes": "点赞 1.2万",
+        "favorite": "收藏",
+        "comments": "评论 386"
+      }
+    },
+    "en": {
+      "acceptLanguage": "en-US,en",
+      "suffix": ".en.jpg",
+      "pcFolders": {
+        "screenshots": "D:\\Demo\\Screenshots",
+        "videos": "D:\\Demo\\Videos",
+        "documents": "D:\\Demo\\Documents"
+      },
+      "mbFolders": {
+        "screenshots": "/storage/emulated/0/Download/Demo/Screenshots",
+        "videos": "/storage/emulated/0/Download/Demo/Videos",
+        "documents": "/storage/emulated/0/Download/Demo/Documents"
+      },
+      "cookingQuery": "cooking",
+      "longQuery": "tips for caramelizing sugar",
+      "docQuery": "moving",
+      "docName": "moving-checklist.txt",
+      "docText": "Moving checklist (new apartment: keys on Nov 1)\n\nTwo weeks before\n- Book a moving company and confirm bed and wardrobe disassembly\n- Transfer internet and gas accounts, photograph the electric meter\n- Donate unread books and clothes, list the old desk secondhand\n\nOne week before\n- Pack the kitchen, wrap fragile dishes in paper, and label boxes “Fragile”",
+      "recipe": {
+        "title": "Homestyle Braised Pork Ribs (Easy Recipe)",
+        "meta": "Kitchen Notes · 4 min read",
+        "ingredientsTitle": "Ingredients",
+        "ingredientsBody": "500 g pork ribs, 3 ginger slices, 2 scallions, 1 star anise, 15 g rock sugar, 2 tbsp light soy sauce, 1 tbsp dark soy sauce, 1 tbsp cooking wine.",
+        "stepsBefore": [
+          {
+            "title": "Step 1",
+            "body": "Place ribs in cold water with ginger and cooking wine, bring to a boil, skim the foam, and rinse with warm water."
+          },
+          {
+            "title": "Step 2",
+            "body": "Warm a little oil in the pan, add rock sugar over low heat, and stir slowly until amber with fine bubbles."
+          },
+          {
+            "title": "Step 3",
+            "body": "Add the ribs and stir-fry quickly until every piece is evenly coated in caramel glaze."
+          }
+        ],
+        "stepsHit": [
+          {
+            "title": "Step 4",
+            "body": "Add scallions, ginger, and star anise, then pour in light soy sauce, dark soy sauce, and cooking wine until fragrant."
+          },
+          {
+            "title": "Step 5",
+            "body": "Pour in hot water to cover the ribs, bring to a boil, then simmer covered on low heat for 40 minutes."
+          },
+          {
+            "title": "Step 6",
+            "body": "Turn heat to high to reduce the sauce until glossy and thick, then garnish with chopped scallions."
+          },
+          {
+            "title": "Tips",
+            "body": "Always start blanching in cold water; keep heat low when caramelizing sugar so it won't turn bitter; never add cold water while simmering."
+          }
+        ],
+        "likes": "12k Likes",
+        "favorite": "Save",
+        "comments": "386 Comments"
+      }
+    },
+    "ru": {
+      "acceptLanguage": "ru-RU,ru",
+      "suffix": ".ru.jpg",
+      "pcFolders": {
+        "screenshots": "D:\\Примеры\\Скриншоты",
+        "videos": "D:\\Примеры\\Видео",
+        "documents": "D:\\Примеры\\Документы"
+      },
+      "mbFolders": {
+        "screenshots": "/storage/emulated/0/Download/Примеры/Скриншоты",
+        "videos": "/storage/emulated/0/Download/Примеры/Видео",
+        "documents": "/storage/emulated/0/Download/Примеры/Документы"
+      },
+      "cookingQuery": "готовка",
+      "longQuery": "советы по карамелизации сахара",
+      "docQuery": "переезд",
+      "docName": "список-переезда.txt",
+      "docText": "Список на переезд (ключи от новой квартиры — 1 ноября)\n\nЗа две недели\n- Заказать службу для переезда и уточнить разборку кровати и шкафа\n- Перенести интернет и газ, сфотографировать показания счётчика\n- Отдать старые книги и одежду, выставить старый стол на продажу\n\nЗа неделю\n- Собрать кухню, обернуть хрупкую посуду бумагой и подписать коробки «Хрупкое»",
+      "recipe": {
+        "title": "Домашние тушёные рёбрышки (простой рецепт)",
+        "meta": "Заметки кухни · чтение ~4 мин",
+        "ingredientsTitle": "Ингредиенты",
+        "ingredientsBody": "500 г свиных рёбрышек, 3 ломтика имбиря, 2 стебля зелёного лука, 1 звёздочка бадьяна, 15 г сахара, 2 ст. л. светлого соевого соуса, 1 ст. л. тёмного соуса.",
+        "stepsBefore": [
+          {
+            "title": "Шаг 1",
+            "body": "Залейте рёбрышки холодной водой с имбирём, доведите до кипения, снимите пену и промойте тёплой водой."
+          },
+          {
+            "title": "Шаг 2",
+            "body": "Разогрейте немного масла, всыпьте сахар на слабом огне и медленно растопите до янтарного оттенка и мелких пузырьков."
+          },
+          {
+            "title": "Шаг 3",
+            "body": "Выложите рёбрышки и быстро обжарьте, чтобы каждый кусочек равномерно покрылся карамелью."
+          }
+        ],
+        "stepsHit": [
+          {
+            "title": "Шаг 4",
+            "body": "Добавьте зелёный лук, имбирь и бадьян, затем влейте оба соевых соуса и обжарьте до аромата."
+          },
+          {
+            "title": "Шаг 5",
+            "body": "Влейте горячую воду, чтобы она покрыла мясо, доведите до кипения и тушите на слабом огне 40 минут."
+          },
+          {
+            "title": "Шаг 6",
+            "body": "Увеличьте огонь и уварите соус до густого блеска, перед подачей посыпьте зелёным луком."
+          },
+          {
+            "title": "Советы",
+            "body": "Для бланширования всегда заливайте мясо холодной водой; карамелизируйте сахар на слабом огне, чтобы не появился горький вкус; не доливайте холодную воду при тушении."
+          }
+        ],
+        "likes": "12 тыс.",
+        "favorite": "В избранное",
+        "comments": "386 комм."
+      }
+    }
+  }
+}
