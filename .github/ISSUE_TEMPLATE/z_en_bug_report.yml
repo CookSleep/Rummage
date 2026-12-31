@@ -1,0 +1,137 @@
+name: Bug report
+description: Report a reproducible bug in Rummage
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Warning:** Issues submitted with the following content removed will be closed.
+
+        <details>
+        <summary>Known design trade-offs and troubleshooting</summary>
+
+        - **Cloud-drive placeholder files:** On-demand placeholder files are searched by file name only. Rummage does not read their contents to avoid triggering downloads.
+        - **Unlisted file formats:** Formats outside the “Supported files” list (see the README) are indexed by file name only; audio and video on Android depend on the formats your device can decode.
+        - **Excluded files:** Files matched by exclude rules (including default rules for hidden files, build output directories, and similar folders) will not appear in results. Adjust exclude rules under **Settings → Folders**.
+        - **Search quality:** Unsatisfactory ranking for a query is a quality issue—please open a Feature request with your query and the expected file types.
+
+        </details>
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Before submitting
+      options:
+        - label: I have confirmed this issue is not one of the design trade-offs listed above.
+          required: true
+        - label: I have searched existing issues and found no duplicate report.
+          required: true
+        - label: I have reproduced this issue on the latest version.
+          required: false
+        - label: I understand that the maintainer has limited time and that a fix may take time.
+          required: true
+
+  - type: markdown
+    attributes:
+      value: "### Bug details"
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug description
+      description: Briefly describe the problem you encountered.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that consistently reproduce the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened? If you saw an error, include the full error message.
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: "### Environment"
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Android
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: App version
+      description: Find the version under **Settings → About**.
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Runtime environment
+      description: Windows version, or phone model and Android version. If the issue involves indexing speed or recognition failures, also include the active device shown under **Settings → Devices** (such as your GPU model).
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kinds
+    attributes:
+      label: Related file types
+      multiple: true
+      options:
+        - Documents
+        - Images
+        - Audio
+        - Video
+        - Other
+        - Not file-type specific
+    validations:
+      required: false
+
+  - type: markdown
+    attributes:
+      value: "### Supporting material"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages, screenshots, or diagnostic bundle
+      description: |-
+        Attach relevant error messages, screenshots, a recording, or a diagnostic bundle.
+
+        You can export a diagnostic bundle under **Settings → Advanced → Diagnostics**. File paths are omitted by default, and you can inspect the bundle before uploading.
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional information
+      description: Include anything else that could help identify the cause.
+    validations:
+      required: false

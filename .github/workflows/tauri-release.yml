@@ -6,7 +6,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: tauri-release-${{ github.ref_name }}
@@ -15,6 +15,7 @@ concurrency:
 jobs:
   # job 级 if 不能引用 secrets，先由轻量 job 判断是否配置了签名私钥（未配置时跳过构建），并校验版本、取出 Release 正文
   check:
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
@@ -68,6 +69,8 @@ jobs:
   windows:
     needs: check
     if: ${{ needs.check.outputs.enabled == 'true' }}
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -226,6 +229,8 @@ jobs:
   # 这里统一标题与正文（RELEASE.md）并设为正式版，客户端的更新地址 releases/latest/download/… 才指向它
   publish:
     needs: [check, windows, android]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

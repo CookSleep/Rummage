@@ -6,29 +6,24 @@ body:
   - type: markdown
     attributes:
       value: |
-        > **警告：** 删除以下内容会导致 Issue 被直接关闭。
+        **警告：** 删除以下内容会导致 Issue 被直接关闭。
 
-        感谢你的反馈。在提交之前，请先确认问题不属于以下已知的设计取舍：
+        <details>
+        <summary>已知设计取舍与排查说明</summary>
 
-        ---
+        - **网盘占位文件**：网盘“按需下载”的占位文件只按文件名搜索，Rummage 不读取它们以免触发下载。
+        - **未列出的文件格式**：不在“支持的文件”列表中的格式（见 README）只按文件名索引；Android 上的音视频以系统能解码的格式为准。
+        - **被排除的文件**：被排除规则排除的文件（包括默认排除的隐藏文件、构建输出目录等）不会出现在结果中，可在<b>「设置 → 文件夹」</b>中修改排除规则。
+        - **搜索效果不理想**：某次搜索的结果不够理想属于效果问题，欢迎通过「功能建议」反馈，并附上查询和期望找到的文件类型。
 
-        **以下情况不属于 Bug：**
-
-        1. 网盘“按需下载”的占位文件只按文件名搜索：Rummage 不读取它们，以免触发下载。
-        2. 不在“支持的文件”列表中的格式（见 README）只按文件名索引；Android 上的音视频以系统能解码的格式为准。
-        3. 被排除规则排除的文件（包括默认排除的隐藏文件、构建输出目录等）不会出现在结果中，可在<b>「设置 → 文件夹」</b>中修改排除规则。
-        4. 某次搜索的结果不够理想属于效果问题，欢迎通过“功能建议”反馈，并附上查询和期望找到的文件类型。
-
-        > **提示：** 可以在<b>「设置 → 高级 → 诊断」</b>中导出诊断包并附在下方。诊断包默认不保留文件路径，上传前也可以自行检查其中的内容。
-
-        > **关于响应时间：** 项目维护者精力有限，不能保证始终按预期效率修复问题或完成优化，敬请理解。
+        </details>
 
   - type: checkboxes
     id: checklist
     attributes:
       label: 提交前确认
       options:
-        - label: 我已确认该问题不属于上述设计取舍。
+        - label: 我已确认该问题不属于上述已知设计取舍。
           required: true
         - label: 我已搜索现有 Issue，确认没有重复反馈。
           required: true
@@ -36,6 +31,10 @@ body:
           required: false
         - label: 我理解项目维护者精力有限，不能保证始终按预期效率修复问题。
           required: true
+
+  - type: markdown
+    attributes:
+      value: "### 问题详情"
 
   - type: textarea
     id: description
@@ -69,6 +68,10 @@ body:
     validations:
       required: true
 
+  - type: markdown
+    attributes:
+      value: "### 使用环境"
+
   - type: dropdown
     id: platform
     attributes:
@@ -91,7 +94,7 @@ body:
     id: environment
     attributes:
       label: 运行环境
-      description: Windows 版本或手机型号与 Android 版本；问题与识别速度或识别失败有关时，请同时填写<b>「设置 → 设备」</b>中使用的设备（如显卡型号）。
+      description: Windows 版本，或手机型号与 Android 版本；问题与识别速度或识别失败有关时，请同时填写<b>「设置 → 设备」</b>中使用的设备（如显卡型号）。
     validations:
       required: true
 
@@ -110,11 +113,18 @@ body:
     validations:
       required: false
 
+  - type: markdown
+    attributes:
+      value: "### 补充材料"
+
   - type: textarea
     id: logs
     attributes:
       label: 错误信息 / 截图 / 诊断包
-      description: 请提供相关的错误信息、截图、复现录屏，或附上诊断包。
+      description: |-
+        请提供相关的错误信息、截图、复现录屏，或附上诊断包。
+
+        可在<b>「设置 → 高级 → 诊断」</b>中导出诊断包；诊断包默认不保留文件路径，上传前也可以自行检查其中的内容。
     validations:
       required: false
 
