@@ -82,9 +82,6 @@ Var OldMainBinaryName
 Var AddToPath
 Var AddToPathCheckbox
 
-; Rummage：所选目录下已有不属于本应用的 data 文件夹时的提示，安装目录页和静默、被动安装共用
-!define FOREIGNDATAMSG "所选文件夹中已有一个不属于 ${PRODUCTNAME} 的 data 文件夹，请改选其他文件夹。"
-
 ; Rummage：结束本安装目录中的后台服务（含推理子进程），不询问；界面仍由 CheckIfAppIsRunning 询问后结束
 !macro KillCoreProcesses
   ; 先请后台服务保存进度后退出，仍未退出的由 Restart Manager 强制结束
@@ -93,7 +90,7 @@ Var AddToPathCheckbox
     Pop $0
   ${EndIf}
   !insertmacro RestartManager_ShutdownFile "$INSTDIR\rummage-core.exe" $0
-  ${IfThen} $0 <> 0 ${|} DetailPrint "无法结束 Rummage 后台服务（错误码 $0）。" ${|}
+  ${IfThen} $0 <> 0 ${|} DetailPrint "$(killCoreFailed)" ${|}
 !macroend
 
 Name "${PRODUCTNAME}"
@@ -429,7 +426,8 @@ Function InstallDirPageShow
   ; 说明文字（1006）的区域原本一直延伸到分组框，收短到复选框上方，避免重叠时互相覆盖
   GetDlgItem $0 $1 1006
   System::Call "user32::SetWindowPos(p r0, p 0, i 0, i 0, i r6, i r5, i 0x16)"
-  System::Call 'user32::CreateWindowEx(i ${__NSD_CheckBox_EXSTYLE}, w "${__NSD_CheckBox_CLASS}", w "添加到 PATH（可在命令行中直接运行 rummage-core）", i ${__NSD_CheckBox_STYLE}, i 0, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
+  StrCpy $0 "$(addToPathCheckbox)"
+  System::Call 'user32::CreateWindowEx(i ${__NSD_CheckBox_EXSTYLE}, w "${__NSD_CheckBox_CLASS}", w r0, i ${__NSD_CheckBox_STYLE}, i 0, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
   Pop $AddToPathCheckbox
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $0
   SendMessage $AddToPathCheckbox ${WM_SETFONT} $0 1
@@ -441,7 +439,7 @@ Function InstallDirPageLeave
   SendMessage $AddToPathCheckbox ${BM_GETCHECK} 0 0 $AddToPath
   Call IsForeignDataDir
   ${If} $0 = 1
-    MessageBox MB_ICONEXCLAMATION "${FOREIGNDATAMSG}"
+    MessageBox MB_ICONEXCLAMATION "$(foreignDataDirExists)"
     Abort
   ${EndIf}
 FunctionEnd
@@ -481,11 +479,11 @@ Function ${un}UpdateUserPath
     ; 没有 Path 时新建，类型与系统默认一致
     StrCpy $R0 2
   ${ElseIf} $R2 <> 0
-    DetailPrint "无法读取 PATH（错误码 $R2），未修改。"
+    DetailPrint "$(pathReadFailed)"
     Return
   ${ElseIf} $R0 <> 1
   ${AndIf} $R0 <> 2
-    DetailPrint "PATH 不是字符串类型，未修改。"
+    DetailPrint "$(pathInvalidType)"
     Return
   ${Else}
     StrLen $R4 $INSTDIR
@@ -493,7 +491,7 @@ Function ${un}UpdateUserPath
     IntOp $R5 $R5 + $R4
     IntOp $R5 $R5 + 2
     ${If} $R5 > ${NSIS_MAX_STRLEN}
-      DetailPrint "PATH 过长，未修改。"
+      DetailPrint "$(pathTooLong)"
       Return
     ${EndIf}
     ReadRegStr $R3 HKCU "Environment" "Path"
@@ -620,7 +618,8 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
   IntOp $5 $5 / 96
   IntOp $6 $6 / 96
   IntOp $7 $7 / 96
-  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "删除应用数据（不会删除被索引的文件）", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
+  StrCpy $0 "$(deleteAppDataCheckbox)"
+  System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w r0, i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'
   Pop $DeleteAppDataCheckbox
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
   SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
@@ -643,6 +642,38 @@ FunctionEnd
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+
+; Rummage：自定义界面与日志文案的多语言定义（需位于 MUI_LANGUAGE 之后）
+!ifdef LANG_ENGLISH
+  LangString killCoreFailed ${LANG_ENGLISH} "Failed to stop the ${PRODUCTNAME} background service (error code $0)."
+  LangString addToPathCheckbox ${LANG_ENGLISH} "Add to PATH (run rummage-core directly from the command line)"
+  LangString foreignDataDirExists ${LANG_ENGLISH} "The selected folder already contains a data folder that does not belong to ${PRODUCTNAME}. Please choose another folder."
+  LangString pathReadFailed ${LANG_ENGLISH} "Failed to read PATH (error code $R2); left unchanged."
+  LangString pathInvalidType ${LANG_ENGLISH} "PATH is not a string value; left unchanged."
+  LangString pathTooLong ${LANG_ENGLISH} "PATH is too long; left unchanged."
+  LangString deleteAppDataCheckbox ${LANG_ENGLISH} "Delete app data (indexed files will not be deleted)"
+  LangString uninstallSkipForeignDataDir ${LANG_ENGLISH} "Data folder $3 does not contain ${PRODUCTNAME} data (index.db and webview); skipped."
+!endif
+!ifdef LANG_SIMPCHINESE
+  LangString killCoreFailed ${LANG_SIMPCHINESE} "无法结束 ${PRODUCTNAME} 后台服务（错误码 $0）。"
+  LangString addToPathCheckbox ${LANG_SIMPCHINESE} "添加到 PATH（可在命令行中直接运行 rummage-core）"
+  LangString foreignDataDirExists ${LANG_SIMPCHINESE} "所选文件夹中已有一个不属于 ${PRODUCTNAME} 的 data 文件夹，请改选其他文件夹。"
+  LangString pathReadFailed ${LANG_SIMPCHINESE} "无法读取 PATH（错误码 $R2），未修改。"
+  LangString pathInvalidType ${LANG_SIMPCHINESE} "PATH 不是字符串类型，未修改。"
+  LangString pathTooLong ${LANG_SIMPCHINESE} "PATH 过长，未修改。"
+  LangString deleteAppDataCheckbox ${LANG_SIMPCHINESE} "删除应用数据（不会删除被索引的文件）"
+  LangString uninstallSkipForeignDataDir ${LANG_SIMPCHINESE} "数据目录 $3 中没有本应用的数据（index.db 和 webview 文件夹），未删除。"
+!endif
+!ifdef LANG_RUSSIAN
+  LangString killCoreFailed ${LANG_RUSSIAN} "Не удалось остановить фоновую службу ${PRODUCTNAME} (код ошибки $0)."
+  LangString addToPathCheckbox ${LANG_RUSSIAN} "Добавить в PATH (запуск rummage-core из командной строки)"
+  LangString foreignDataDirExists ${LANG_RUSSIAN} "Выбранная папка уже содержит папку data, не принадлежащую ${PRODUCTNAME}. Выберите другую папку."
+  LangString pathReadFailed ${LANG_RUSSIAN} "Не удалось прочитать PATH (код ошибки $R2); переменная не изменена."
+  LangString pathInvalidType ${LANG_RUSSIAN} "PATH не является строковым значением; переменная не изменена."
+  LangString pathTooLong ${LANG_RUSSIAN} "Значение PATH слишком длинное; переменная не изменена."
+  LangString deleteAppDataCheckbox ${LANG_RUSSIAN} "Удалить данные приложения (индексированные файлы сохранятся)"
+  LangString uninstallSkipForeignDataDir ${LANG_RUSSIAN} "Папка данных $3 не содержит данных ${PRODUCTNAME} (index.db и webview); пропущено."
+!endif
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -709,10 +740,10 @@ Function .onInit
         System::Call 'kernel32::AttachConsole(i -1)i.r0'
         ${If} $0 <> 0
           System::Call 'kernel32::GetStdHandle(i -11)i.r0'
-          FileWrite $0 "${FOREIGNDATAMSG}$\n"
+          FileWrite $0 "$(foreignDataDirExists)$\n"
         ${EndIf}
       ${Else}
-        MessageBox MB_ICONSTOP "${FOREIGNDATAMSG}"
+        MessageBox MB_ICONSTOP "$(foreignDataDirExists)"
       ${EndIf}
       SetErrorLevel 2
       Quit
@@ -986,7 +1017,10 @@ Function un.onInit
     !insertmacro MULTIUSER_UNINIT
   !endif
 
-  !insertmacro MUI_UNGETLANGUAGE
+  ; Rummage：未启用语言选择弹窗时卸载直接跟随系统语言，避免注册表缺少记录时意外弹出语言选择框
+  !if "${DISPLAYLANGUAGESELECTOR}" == "true"
+    !insertmacro MUI_UNGETLANGUAGE
+  !endif
 
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -1256,7 +1290,7 @@ Section Uninstall
           !insertmacro RmDirSafe "$3\webview"
           RMDir "$3"
         ${Else}
-          DetailPrint "数据目录 $3 中没有本应用的数据（index.db 和 webview 文件夹），未删除。"
+          DetailPrint "$(uninstallSkipForeignDataDir)"
         ${EndIf}
       ${EndIf}
       Delete "$INSTDIR\data-dir"
