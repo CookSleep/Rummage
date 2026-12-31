@@ -17,8 +17,10 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.1",
     "@tauri-apps/plugin-log": "^2.10.0",
+    "i18next": "^27.2.12",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "react-i18next": "^18.0.3",
     "zustand": "^5.0.5"
   },
   "devDependencies": {
