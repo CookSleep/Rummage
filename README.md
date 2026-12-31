@@ -238,10 +238,7 @@ npx tauri android build --debug --target aarch64 --apk
 
 ## 📄 许可与致谢
 
-本项目基于 [MIT License](LICENSE) 开源。
-
-- 模型 [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2)（Apache 2.0）与高通 NPU 所需的 QNN 运行库（高通专有许可）均由用户按需下载，不随程序分发。
-- 随程序分发的 llama.cpp（MIT）、FFmpeg（LGPL v3，独立进程调用）、LiteRT-LM（Apache 2.0）、字体及其他依赖的完整许可清单见应用内 <b>「设置 → 关于 → 第三方许可」</b>（[`src/assets/third-party-notices.txt`](src/assets/third-party-notices.txt)），FFmpeg 源码获取方式见 [`third-party-licenses/FFmpeg-NOTICE.txt`](third-party-licenses/FFmpeg-NOTICE.txt)。
+本项目基于 [MIT License](LICENSE) 开源。内置字体（HarmonyOS Sans SC、Maple Mono NF CN）、随附组件（llama.cpp、FFmpeg、LiteRT-LM 等）及其他第三方依赖遵循各自协议，完整许可清单与 FFmpeg 源码说明见 [`src/assets/third-party-notices.txt`](src/assets/third-party-notices.txt)（[`third-party-licenses/`](third-party-licenses)），也可在应用内 <b>「设置 → 关于 → 第三方许可」</b> 中查看；模型与高通 NPU 运行库由用户按需下载，不随程序分发。
 
 **致谢**
 

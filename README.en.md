@@ -238,10 +238,7 @@ npx tauri android build --debug --target aarch64 --apk
 
 ## 📄 License & Acknowledgments
 
-Open-sourced under the [MIT License](LICENSE).
-
-- The [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) models (Apache 2.0) and the Qualcomm QNN runtime for Qualcomm NPUs (Qualcomm proprietary license) are downloaded on demand by the user and not bundled with the app.
-- Licenses for bundled components—llama.cpp (MIT), FFmpeg (LGPL v3, invoked as an external binary), LiteRT-LM (Apache 2.0), fonts, and other dependencies—are available in-app under **Settings → About → Third-party licenses** ([`src/assets/third-party-notices.txt`](src/assets/third-party-notices.txt)); FFmpeg source availability details are in [`third-party-licenses/FFmpeg-NOTICE.txt`](third-party-licenses/FFmpeg-NOTICE.txt).
+Open-sourced under the [MIT License](LICENSE). Built-in fonts (HarmonyOS Sans SC, Maple Mono NF CN), bundled components (llama.cpp, FFmpeg, LiteRT-LM, etc.), and other third-party dependencies are subject to their respective licenses; see [`src/assets/third-party-notices.txt`](src/assets/third-party-notices.txt) ([`third-party-licenses/`](third-party-licenses)) or **Settings → About → Third-party licenses** in the app (including FFmpeg source availability). Models and the Qualcomm QNN runtime are downloaded on demand by the user and are not bundled with the app.
 
 **Acknowledgments**
 

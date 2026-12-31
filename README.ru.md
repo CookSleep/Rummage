@@ -238,10 +238,7 @@ npx tauri android build --debug --target aarch64 --apk
 
 ## 📄 Лицензия и благодарности
 
-Проект распространяется под лицензией [MIT License](LICENSE).
-
-- Модели [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) (Apache 2.0) и среда выполнения Qualcomm QNN для Qualcomm NPU (проприетарная лицензия Qualcomm) загружаются пользователем по требованию и не входят в поставку приложения.
-- Лицензии включённых компонентов — llama.cpp (MIT), FFmpeg (LGPL v3, вызывается как отдельный исполняемый файл), LiteRT-LM (Apache 2.0), шрифтов и остальных зависимостей — доступны в приложении в разделе **Настройки → О программе → Сторонние лицензии** ([`src/assets/third-party-notices.txt`](src/assets/third-party-notices.txt)); сведения о получении исходного кода FFmpeg см. в [`third-party-licenses/FFmpeg-NOTICE.txt`](third-party-licenses/FFmpeg-NOTICE.txt).
+Проект распространяется под лицензией [MIT License](LICENSE). Встроенные шрифты (HarmonyOS Sans SC, Maple Mono NF CN), включённые компоненты (llama.cpp, FFmpeg, LiteRT-LM и др.) и остальные сторонние зависимости регулируются их собственными лицензиями — полный перечень и сведения о получении исходного кода FFmpeg приведены в [`src/assets/third-party-notices.txt`](src/assets/third-party-notices.txt) ([`third-party-licenses/`](third-party-licenses)) и в приложении в разделе **Настройки → О программе → Сторонние лицензии**. Модели и среда выполнения Qualcomm QNN загружаются пользователем по требованию и не входят в поставку приложения.
 
 **Благодарности**
 
