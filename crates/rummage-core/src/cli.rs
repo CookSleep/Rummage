@@ -21,8 +21,44 @@ macro_rules! emitln {
     }};
 }
 
+macro_rules! localized {
+    ($lang:expr, $zh:literal, $en:literal, $ru:literal $(, $arg:expr)* $(,)?) => {
+        match $lang {
+            rummage_proto::Language::ZhCn => format!($zh $(, $arg)*),
+            rummage_proto::Language::En => format!($en $(, $arg)*),
+            rummage_proto::Language::Ru => format!($ru $(, $arg)*),
+        }
+    };
+}
+
+/// 中文沿用原始错误消息，其他语言根据结构化原因生成。
+macro_rules! translated {
+    ($lang:expr, $en:expr, $ru:expr $(,)?) => {
+        if $lang == rummage_proto::Language::Ru { $ru } else { $en }
+    };
+    ($lang:expr, $en:literal, $ru:literal, $($arg:expr),+ $(,)?) => {
+        if $lang == rummage_proto::Language::Ru {
+            format!($ru, $($arg),+)
+        } else {
+            format!($en, $($arg),+)
+        }
+    };
+}
+
+macro_rules! write_localized {
+    ($out:expr, $lang:expr, $zh:literal, $en:literal, $ru:literal $(, $arg:expr)* $(,)?) => {
+        match $lang {
+            rummage_proto::Language::ZhCn => write!($out, $zh $(, $arg)*),
+            rummage_proto::Language::En => write!($out, $en $(, $arg)*),
+            rummage_proto::Language::Ru => write!($out, $ru $(, $arg)*),
+        }
+    };
+}
+
 pub(crate) mod export;
+pub(crate) mod language;
 mod manage;
+pub(crate) mod messages;
 pub(crate) mod output;
 #[cfg(test)]
 mod tests;
@@ -34,9 +70,16 @@ use std::process::ExitCode;
 
 use chrono::{Days, Local, NaiveDate, TimeZone};
 use rummage_core::client::{self, Client, ConnectError};
-use rummage_proto::{ApiError, ParamKind, Reply, Request, params};
+use rummage_proto::{Language, ParamKind, ParamValue, Reply, Request, params};
 
-const BAD_OUTPUT: &str = "--output 的文件扩展名应为 .csv、.json 或 .txt。";
+fn bad_output(lang: Language) -> String {
+    lang.text(
+        "--output 的文件扩展名应为 .csv、.json 或 .txt。",
+        "--output requires a .csv, .json or .txt file.",
+        "Для --output укажите файл с расширением .csv, .json или .txt.",
+    )
+    .into()
+}
 
 pub(crate) const KINDS: [&str; 5] = ["document", "image", "audio", "video", "other"];
 
@@ -77,8 +120,83 @@ pub(crate) fn limit_range() -> (u32, u32) {
     }
 }
 
-pub fn usage() -> String {
+pub fn usage(lang: Language) -> String {
     let max = limit_range().1;
+    let pause = crate::manage::MAX_PAUSE_MIN;
+    if lang == Language::Ru {
+        return format!(
+            "Использование:
+  rummage-core search [<запрос>] [--image <изображение>] [--type <тип,...>] [--folder <папка>]
+                      [--since <дата>] [--until <дата>] [--limit <число>] [--include-weak]
+                      [--output <файл>] [--json]
+  rummage-core status [--json]
+  rummage-core context <ID совпадения> [--json]
+  rummage-core folders [--json]                     Папки, типы файлов и ход индексации
+  rummage-core folders add <папка> [--types <типы>] [--exclude <правило>]... [--json]
+  rummage-core folders set <папка> [--types <типы>] [--exclude <правило>]... [--no-exclude] [--json]
+  rummage-core folders remove <папка> [--json]      Удалить папку из индекса, сохранив файлы
+  rummage-core settings [<ключ>] [--json]           Значения, диапазоны, настройки по умолчанию и влияние на индекс
+  rummage-core settings set <ключ> <значение> [--json]
+  rummage-core pause [--minutes <минуты>] [--json]  Приостановить индексацию
+  rummage-core resume [--json]                      Возобновить индексацию
+  rummage-core failed [--json]                      Файлы с ошибками индексации и причины ошибок
+  rummage-core failed retry [--json]                Повторить индексацию всех доступных для повтора файлов
+  rummage-core mcp                                  Запустить сервер MCP через stdio
+
+  Ищите файлы по описанию или ключевым словам. Для поиска похожих изображений используйте --image с описанием или без него.
+  Типы файлов перечисляйте через запятую: document, image, audio, video, other (поиск только по имени).
+  Команда status показывает проиндексированные папки. Для поиска в нескольких папках или подпапках повторите --folder.
+  Даты указывайте в формате ГГГГ-ММ-ДД по местному времени. Обе даты включаются целиком. Лимит: 1–{max} (по умолчанию 20).
+  --include-weak показывает менее точные совпадения. В выводе --json символы вне ASCII записываются как \\uXXXX.
+  --output сохраняет результаты в новый файл .csv, .json или .txt (в .txt по одному пути на строку).
+  Передайте команде context ID совпадения из результатов search, чтобы увидеть найденный текст и соседние абзацы.
+  --types задаёт типы файлов для всех папок (document, image, audio, video). Для каждого правила в формате .gitignore повторите --exclude.
+  Команда folders set с --exclude заменяет все правила исключения. Для их очистки используйте --no-exclude.
+  В settings set для переключателей укажите true или false, для именованных вариантов можно указать название.
+  Команда pause приостанавливает индексацию на 1–{pause} мин или до команды resume. Поиск остаётся доступен.
+  Чтобы указать папку данных, используйте --data-dir <папка>.
+  Параметр --lang <auto|zh-CN|en|ru> или --lang=<auto|zh-CN|en|ru> можно указать до или после команды.
+  auto выбирает язык системы. Если опустить --lang, после подключения будет использован язык из настроек.
+  Коды выхода: 0 — есть результаты или операция выполнена, 1 — нет результатов, 2 — ошибка."
+        );
+    }
+    if lang == Language::En {
+        return format!(
+            "Usage:
+  rummage-core search [<query>] [--image <image>] [--type <type,...>] [--folder <folder>]
+                      [--since <date>] [--until <date>] [--limit <count>] [--include-weak]
+                      [--output <file>] [--json]
+  rummage-core status [--json]
+  rummage-core context <hit ID> [--json]
+  rummage-core folders [--json]                     List indexed folders, file types and progress
+  rummage-core folders add <folder> [--types <types>] [--exclude <rule>]... [--json]
+  rummage-core folders set <folder> [--types <types>] [--exclude <rule>]... [--no-exclude] [--json]
+  rummage-core folders remove <folder> [--json]     Remove the index and keep the files
+  rummage-core settings [<key>] [--json]            Show values, defaults, ranges and index impact
+  rummage-core settings set <key> <value> [--json]
+  rummage-core pause [--minutes <minutes>] [--json]
+  rummage-core resume [--json]
+  rummage-core failed [--json]                      Show files that failed to index and why
+  rummage-core failed retry [--json]                Retry all eligible files
+  rummage-core mcp                                  Run the MCP server over stdio
+
+  Search by description or keywords. Use --image with or without a description to find similar images.
+  Separate types with commas. Use document, image, audio, video or other (file name only).
+  Use status to list indexed folders. Repeat --folder to search several folders or subfolders.
+  Dates use YYYY-MM-DD in local time and include the whole day. The limit is 1–{max} (default 20).
+  --include-weak shows lower matches. --json escapes non-ASCII characters as \\uXXXX.
+  --output saves results to a new .csv, .json or .txt file (one path per line for .txt).
+  Use a hit ID from search with context to show the matching text and surrounding paragraphs.
+  --types applies to all folders (document, image, audio, video). Repeat --exclude for .gitignore rules.
+  folders set replaces all rules when given --exclude. Use --no-exclude to clear them.
+  settings set accepts true or false for switches and names for named options.
+  Pause indexing for 1–{pause} minutes or until resume. Search remains available.
+  Use --data-dir <directory> to specify the data directory.
+  --lang <auto|zh-CN|en|ru> or --lang=<auto|zh-CN|en|ru> may appear before or after a command.
+  auto uses the system language. Omit --lang to use the saved preference once connected.
+  Exit codes are 0 for results or success, 1 for no results and 2 for errors."
+        );
+    }
     format!(
         "用法：
   rummage-core search [<查询>] [--image <图片>] [--type <类型,…>] [--folder <文件夹>]
@@ -109,8 +227,8 @@ pub fn usage() -> String {
   --no-exclude 清空。settings set 的值：开关写 true 或 false，有名称的选项可写名称。
   pause 的分钟数为 1–{pause}，不给时一直暂停到 resume；暂停期间照常可以搜索。
   以上命令都可以加 --data-dir <目录> 指定数据目录。
-  退出码：0 有结果或操作成功，1 没有结果，2 出错。",
-        pause = crate::manage::MAX_PAUSE_MIN
+  子命令前后都可加 --lang <auto|zh-CN|en|ru> 或 --lang=<auto|zh-CN|en|ru>。auto 跟随系统，省略时连接后使用已保存的语言。
+  退出码：0 有结果或操作成功，1 没有结果，2 出错。"
     )
 }
 
@@ -150,7 +268,7 @@ pub enum Cmd {
     Settings(Option<String>),
     SetSetting {
         key: String,
-        value: String,
+        value: ParamValue,
     },
     /// 暂停的分钟数，为空时一直暂停到恢复
     Pause(Option<u32>),
@@ -184,14 +302,26 @@ impl From<Outcome> for ExitCode {
     }
 }
 
-fn utf8(v: OsString, flag: &str) -> Result<String, String> {
-    v.into_string()
-        .map_err(|_| format!("{flag} 的值含有无法识别的字符。"))
+fn utf8(lang: Language, v: OsString, flag: &str) -> Result<String, String> {
+    v.into_string().map_err(|_| {
+        localized!(
+            lang,
+            "{flag} 的值含有无法识别的字符。",
+            "Invalid characters in the value of {flag}.",
+            "Недопустимые символы в значении {flag}."
+        )
+    })
 }
 
-pub(crate) fn parse_date(s: &str, flag: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map_err(|_| format!("{flag} 的日期“{s}”无法识别，请写成 YYYY-MM-DD，例如 2026-01-05。"))
+pub(crate) fn parse_date(lang: Language, s: &str, flag: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| {
+        localized!(
+            lang,
+            "{flag} 的日期“{s}”无法识别，请写成 YYYY-MM-DD，例如 2026-01-05。",
+            "Invalid date \"{s}\" for {flag}. Use YYYY-MM-DD, for example 2026-01-05.",
+            "Неверная дата \"{s}\" для {flag}. Используйте формат ГГГГ-ММ-ДД, например 2026-01-05."
+        )
+    })
 }
 
 /// 子命令名（`main` 据此分派给 `parse`）
@@ -200,9 +330,13 @@ pub const COMMANDS: [&str; 8] = [
 ];
 
 /// `cmd` 为 `COMMANDS` 之一，`args` 为其后的参数
-pub fn parse(cmd: &str, args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
+pub fn parse(
+    lang: Language,
+    cmd: &str,
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<Args, String> {
     if !matches!(cmd, "search" | "status" | "context") {
-        return manage::parse(cmd, args);
+        return manage::parse(lang, cmd, args);
     }
     let mut args = args.into_iter();
     let mut json = false;
@@ -222,7 +356,7 @@ pub fn parse(cmd: &str, args: impl IntoIterator<Item = OsString>) -> Result<Args
     while let Some(arg) = args.next() {
         let flag = arg.to_string_lossy().into_owned();
         if !flag.starts_with("--") {
-            words.push(utf8(arg, "查询")?);
+            words.push(utf8(lang, arg, lang.text("查询", "query", "запрос"))?);
             continue;
         }
         match flag.as_str() {
@@ -249,9 +383,21 @@ pub fn parse(cmd: &str, args: impl IntoIterator<Item = OsString>) -> Result<Args
                         | "--output"
                 ));
         if !known {
-            return Err(format!("无法识别的参数：{flag}。"));
+            return Err(localized!(
+                lang,
+                "无法识别的参数：{flag}。",
+                "Unknown argument: {flag}.",
+                "Неизвестный аргумент: {flag}."
+            ));
         }
-        let value = args.next().ok_or_else(|| format!("{flag} 后面缺少值。"))?;
+        let value = args.next().ok_or_else(|| {
+            localized!(
+                lang,
+                "{flag} 后面缺少值。",
+                "Missing value for {flag}.",
+                "Не указано значение для {flag}."
+            )
+        })?;
         match flag.as_str() {
             "--data-dir" => data_dir = Some(PathBuf::from(value)),
             "--image" => s.image = Some(PathBuf::from(value)),
@@ -259,28 +405,41 @@ pub fn parse(cmd: &str, args: impl IntoIterator<Item = OsString>) -> Result<Args
             "--output" => {
                 let path = PathBuf::from(value);
                 if export::ext(&path).is_none() {
-                    return Err(BAD_OUTPUT.into());
+                    return Err(bad_output(lang));
                 }
                 s.output = Some(path);
             }
             "--type" => {
-                for k in parse_kinds(utf8(value, &flag)?.split([',', '，']), &KINDS)
-                    .map_err(|k| format!("无法识别的类型“{k}”，可选：{}。", KINDS.join("、")))?
-                {
+                for k in parse_kinds(utf8(lang, value, &flag)?.split([',', '，']), &KINDS).map_err(
+                    |k| {
+                        localized!(
+                            lang,
+                            "无法识别的类型“{k}”，可选：{}。",
+                            "Unknown type \"{k}\". Choose from {}.",
+                            "Неизвестный тип \"{k}\". Допустимые типы: {}.",
+                            KINDS.join(lang.text("、", ", ", ", "))
+                        )
+                    },
+                )? {
                     if !s.kinds.contains(&k) {
                         s.kinds.push(k);
                     }
                 }
             }
-            "--since" => s.since = Some(parse_date(&utf8(value, &flag)?, &flag)?),
-            "--until" => s.until = Some(parse_date(&utf8(value, &flag)?, &flag)?),
+            "--since" => s.since = Some(parse_date(lang, &utf8(lang, value, &flag)?, &flag)?),
+            "--until" => s.until = Some(parse_date(lang, &utf8(lang, value, &flag)?, &flag)?),
             _ => {
                 let max = limit_range().1;
-                s.limit = utf8(value, &flag)?
+                s.limit = utf8(lang, value, &flag)?
                     .parse()
                     .ok()
                     .filter(|n| (1..=max).contains(n))
-                    .ok_or(format!("--limit 应为 1–{max} 的整数。"))?;
+                    .ok_or(localized!(
+                        lang,
+                        "--limit 应为 1–{max} 的整数。",
+                        "--limit must be an integer from 1 to {max}.",
+                        "Для --limit укажите целое число от 1 до {max}."
+                    ))?;
             }
         }
     }
@@ -289,26 +448,51 @@ pub fn parse(cmd: &str, args: impl IntoIterator<Item = OsString>) -> Result<Args
             let text = words.join(" ").trim().to_string();
             s.text = (!text.is_empty()).then_some(text);
             if s.text.is_none() && s.image.is_none() {
-                return Err("请给出查询文字或 --image。".into());
+                return Err(lang
+                    .text(
+                        "请给出查询文字或 --image。",
+                        "Provide a query or --image.",
+                        "Введите запрос или укажите --image.",
+                    )
+                    .into());
             }
             if let (Some(a), Some(b)) = (s.since, s.until)
                 && a > b
             {
-                return Err("--since 不能晚于 --until。".into());
+                return Err(lang
+                    .text(
+                        "--since 不能晚于 --until。",
+                        "--since cannot be later than --until.",
+                        "Дата --since не может быть позже --until.",
+                    )
+                    .into());
             }
             Cmd::Search(s)
         }
         "status" if words.is_empty() => Cmd::Status,
-        "status" => return Err(format!("无法识别的参数：{}。", words[0])),
+        "status" => {
+            return Err(localized!(
+                lang,
+                "无法识别的参数：{}。",
+                "Unknown argument: {}.",
+                "Неизвестный аргумент: {}.",
+                words[0]
+            ));
+        }
         _ => {
-            let [id]: [String; 1] = words
-                .try_into()
-                .map_err(|_| "context 需要且只需要一个命中 ID。")?;
-            let id = id
-                .parse()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or(format!("命中 ID“{id}”应为正整数，见 search 的结果。"))?;
+            let [id]: [String; 1] = words.try_into().map_err(|_| {
+                lang.text(
+                    "context 需要且只需要一个命中 ID。",
+                    "context requires exactly one hit ID.",
+                    "Для context укажите ровно один ID совпадения.",
+                )
+            })?;
+            let id = id.parse().ok().filter(|n| *n > 0).ok_or(localized!(
+                lang,
+                "命中 ID“{id}”应为正整数，见 search 的结果。",
+                "Invalid hit ID \"{id}\". Use a positive integer from the search results.",
+                "Неверный ID совпадения \"{id}\". Укажите целое положительное число из результатов поиска."
+            ))?;
             Cmd::Context(id)
         }
     };
@@ -365,6 +549,7 @@ pub fn emit(text: &str) -> io::Result<()> {
 }
 
 struct Session {
+    lang: Language,
     client: Client,
     next: u64,
 }
@@ -374,11 +559,21 @@ impl Session {
         self.next += 1;
         match client::request(&mut self.client, self.next, body).await {
             Ok(Ok(reply)) => Ok(reply),
-            // 核心的整句给界面用，界面中的位置改为命令行的写法（`plain`）
-            Ok(Err(err)) => Err(plain(&err.message)),
-            // 断开时的消息本身就是整句，不再加前缀
-            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Err(err.to_string()),
-            Err(err) => Err(format!("与 Rummage 后台服务的连接中断：{err}")),
+            Ok(Err(err)) => Err(messages::api(&err, self.lang)),
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Err(self
+                .lang
+                .text(
+                    "与 Rummage 后台服务的连接中断。",
+                    "The Rummage background service disconnected.",
+                    "Связь с фоновой службой Rummage потеряна.",
+                )
+                .into()),
+            Err(err) => Err(localized!(
+                self.lang,
+                "与 Rummage 后台服务的连接中断：{err}",
+                "Lost connection to the Rummage background service: {err}",
+                "Связь с фоновой службой Rummage потеряна: {err}"
+            )),
         }
     }
 }
@@ -413,21 +608,49 @@ pub(crate) fn plain(msg: &str) -> String {
     out
 }
 
-pub(crate) fn unexpected() -> String {
-    "Rummage 后台服务的回复无法识别，请确认命令行与 Rummage 是同一版本。".into()
+fn unexpected(lang: Language) -> String {
+    lang.text("Rummage 后台服务的回复无法识别，请确认命令行与 Rummage 是同一版本。", "Unexpected reply from the background service. Make sure rummage-core and Rummage are the same version.", "Неожиданный ответ фоновой службы. Убедитесь, что версии rummage-core и Rummage совпадают.").into()
 }
 
-pub(crate) fn connect_error(err: ConnectError) -> String {
+pub(crate) fn connect_error(lang: Language, err: ConnectError) -> String {
     match err {
-        ConnectError::NotRunning => "Rummage 后台服务没有启动成功，请打开 Rummage 查看。".into(),
-        ConnectError::Rejected(ApiError { message, .. }) => plain(&message),
-        err => err.to_string(),
+        ConnectError::NotRunning => lang
+            .text(
+                "Rummage 后台服务没有启动成功，请打开 Rummage 查看。",
+                "The background service did not start. Open Rummage and try again.",
+                "Фоновая служба не запустилась. Откройте Rummage и повторите попытку.",
+            )
+            .into(),
+        ConnectError::Rejected(err) => messages::api(&err, lang),
+        ConnectError::Untrusted => lang
+            .text(
+                &err.to_string(),
+                "Could not verify the owner of the Rummage background service. Connection refused.",
+                "Не удалось проверить владельца фоновой службы Rummage. Подключение отклонено.",
+            )
+            .into(),
+        ConnectError::Io(_) => lang
+            .text(
+                &err.to_string(),
+                "Could not connect to the background service. Open Rummage and try again.",
+                "Не удалось подключиться к фоновой службе. Откройте Rummage и повторите попытку.",
+            )
+            .into(),
     }
 }
 
 async fn run_search(s: &mut Session, a: SearchArgs, json: bool) -> Result<Outcome, String> {
+    let lang = s.lang;
     let cwd = |p: &Path| {
-        std::path::absolute(p).map_err(|_| format!("无法识别路径 \"{}\"。", p.display()))
+        std::path::absolute(p).map_err(|_| {
+            localized!(
+                lang,
+                "无法识别路径 \"{}\"。",
+                "Invalid path \"{}\".",
+                "Неверный путь \"{}\".",
+                p.display()
+            )
+        })
     };
     let mut folders = Vec::new();
     for folder in &a.folders {
@@ -435,13 +658,13 @@ async fn run_search(s: &mut Session, a: SearchArgs, json: bool) -> Result<Outcom
         let path = folder.to_string_lossy().into_owned();
         let Reply::FolderLocation { scope, .. } = s.request(Request::LocateFolder { path }).await?
         else {
-            return Err(unexpected());
+            return Err(unexpected(lang));
         };
         let Some(scope) = scope else {
             let Reply::Roots { roots } = s.request(Request::ListRoots).await? else {
-                return Err(unexpected());
+                return Err(unexpected(lang));
             };
-            return Err(output::not_in_root(&folder, &roots));
+            return Err(output::not_in_root(lang, &folder, &roots));
         };
         folders.push(scope);
     }
@@ -470,7 +693,7 @@ async fn run_search(s: &mut Session, a: SearchArgs, json: bool) -> Result<Outcom
         unavailable,
     } = s.request(body).await?
     else {
-        return Err(unexpected());
+        return Err(unexpected(lang));
     };
     let weak = if a.include_weak {
         0
@@ -496,19 +719,38 @@ async fn run_search(s: &mut Session, a: SearchArgs, json: bool) -> Result<Outcom
             let path = cwd(path)?;
             export::save(&path, &shown).map_err(|err| match err {
                 export::ExportError::Exists => {
-                    format!("\"{}\" 已存在，请换一个文件名。", path.display())
+                    localized!(
+                        lang,
+                        "\"{}\" 已存在，请换一个文件名。",
+                        "\"{}\" already exists. Choose another file name.",
+                        "Файл \"{}\" уже существует. Выберите другое имя.",
+                        path.display()
+                    )
                 }
-                export::ExportError::Format => BAD_OUTPUT.into(),
+                export::ExportError::Format => bad_output(lang),
                 export::ExportError::Io(err) => {
-                    format!("无法写入 \"{}\"：{err}", path.display())
+                    localized!(
+                        lang,
+                        "无法写入 \"{}\"：{err}",
+                        "Cannot write to \"{}\": {err}",
+                        "Не удалось записать данные в \"{}\": {err}",
+                        path.display()
+                    )
                 }
             })?;
-            output::export_text(&res, &path, json)
+            output::export_text(lang, &res, &path, json)
         }
         None if json => output::search_json(&res),
-        None => output::search_text(&res),
+        None => output::search_text(lang, &res),
     };
-    emit(&text).map_err(|err| format!("无法输出结果：{err}"))?;
+    emit(&text).map_err(|err| {
+        localized!(
+            lang,
+            "无法输出结果：{err}",
+            "Could not write output: {err}",
+            "Не удалось вывести результат: {err}"
+        )
+    })?;
     Ok(if shown.is_empty() {
         Outcome::Empty
     } else {
@@ -517,14 +759,15 @@ async fn run_search(s: &mut Session, a: SearchArgs, json: bool) -> Result<Outcom
 }
 
 async fn run_status(s: &mut Session, json: bool) -> Result<Outcome, String> {
+    let lang = s.lang;
     let Reply::Index(index) = s.request(Request::IndexStatus).await? else {
-        return Err(unexpected());
+        return Err(unexpected(lang));
     };
     let Reply::Roots { roots } = s.request(Request::ListRoots).await? else {
-        return Err(unexpected());
+        return Err(unexpected(lang));
     };
     let Reply::Setup(setup) = s.request(Request::SetupStatus).await? else {
-        return Err(unexpected());
+        return Err(unexpected(lang));
     };
     let st = output::Status {
         core_version: &s.client.welcome.core_version,
@@ -535,23 +778,47 @@ async fn run_status(s: &mut Session, json: bool) -> Result<Outcome, String> {
     let text = if json {
         output::status_json(&st)
     } else {
-        output::status_text(&st)
+        output::status_text(lang, &st, &setup.selftest)
     };
-    emit(&text).map_err(|err| format!("无法输出结果：{err}"))?;
+    emit(&text).map_err(|err| {
+        localized!(
+            lang,
+            "无法输出结果：{err}",
+            "Could not write output: {err}",
+            "Не удалось вывести результат: {err}"
+        )
+    })?;
     Ok(Outcome::Found)
 }
 
 async fn run_context(s: &mut Session, id: i64, json: bool) -> Result<Outcome, String> {
+    let lang = s.lang;
     let Reply::Segment { segment } = s.request(Request::SegmentText { segment_id: id }).await?
     else {
-        return Err(unexpected());
+        return Err(unexpected(lang));
     };
     let Some(seg) = segment else {
-        eprintln!("命中 {id} 已失效（文件可能已重新建立索引），请重新搜索。");
+        eprintln!(
+            "{}",
+            localized!(
+                lang,
+                "命中 {id} 已失效（文件可能已重新建立索引），请重新搜索。",
+                "Hit {id} has expired. The file may have been reindexed. Search again.",
+                "Совпадение {id} устарело. Возможно, файл был проиндексирован заново. Повторите поиск."
+            )
+        );
         return Ok(Outcome::Empty);
     };
     if seg.text.is_none() {
-        eprintln!("命中 {id} 没有文字内容（图片、音视频，或文档中的图片或音视频）。");
+        eprintln!(
+            "{}",
+            localized!(
+                lang,
+                "命中 {id} 没有文字内容（图片、音视频，或文档中的图片或音视频）。",
+                "Hit {id} contains media and has no text.",
+                "Совпадение {id} относится к медиафайлу и не содержит текста."
+            )
+        );
         return Ok(Outcome::Empty);
     }
     // 文件已移除等情况下取不到信息，只输出正文
@@ -567,43 +834,106 @@ async fn run_context(s: &mut Session, id: i64, json: bool) -> Result<Outcome, St
     let text = if json {
         output::context_json(file.as_ref(), &seg)
     } else {
-        output::context_text(file.as_ref(), &seg)
+        output::context_text(lang, file.as_ref(), &seg)
     };
-    emit(&text).map_err(|err| format!("无法输出结果：{err}"))?;
+    emit(&text).map_err(|err| {
+        localized!(
+            lang,
+            "无法输出结果：{err}",
+            "Could not write output: {err}",
+            "Не удалось вывести результат: {err}"
+        )
+    })?;
     Ok(Outcome::Found)
 }
 
+pub fn directory_error(lang: Language, err: rummage_datadir::Error) -> String {
+    use rummage_datadir::Error;
+    if lang == Language::ZhCn {
+        return match err {
+            Error::Missing(_) | Error::Invalid { .. } => format!("{err}请先打开 Rummage。"),
+            _ => err.to_string(),
+        };
+    }
+    match err {
+        Error::Missing(p) => translated!(
+            lang,
+            "Cannot find the data directory \"{}\". Open Rummage first.",
+            "Папка данных \"{}\" не найдена. Сначала откройте Rummage.",
+            p.display()
+        ),
+        Error::Invalid { path, .. } => translated!(
+            lang,
+            "Invalid data directory configuration at \"{}\". Open Rummage first.",
+            "Неверные настройки папки данных в \"{}\". Сначала откройте Rummage.",
+            path.display()
+        ),
+        Error::Busy | Error::Changing => translated!(
+            lang,
+            "Open Rummage to finish moving the data directory.",
+            "Откройте Rummage, чтобы завершить перенос данных."
+        )
+        .into(),
+        _ => translated!(
+            lang,
+            "Could not locate the data directory. Open Rummage first.",
+            "Не удалось найти папку данных. Сначала откройте Rummage."
+        )
+        .into(),
+    }
+}
+
 /// 要连接的数据目录：`--data-dir` 指定的（必须已有索引数据库），否则为当前指向的数据目录（只解析、不迁移）。MCP 共用
-pub(crate) fn data_dir(dir: Option<PathBuf>) -> Result<PathBuf, String> {
+pub(crate) fn data_dir(lang: Language, dir: Option<PathBuf>) -> Result<PathBuf, String> {
     let dir = match dir {
         // 指定的目录必须已有索引数据库，否则拉起的核心会在那里新建一个空的数据目录；相对路径按本进程的当前目录
-        Some(dir) if dir.join("index.db").is_file() => std::path::absolute(&dir)
-            .map_err(|err| format!("无法识别路径 \"{}\"：{err}", dir.display()))?,
+        Some(dir) if dir.join("index.db").is_file() => {
+            std::path::absolute(&dir).map_err(|err| {
+                localized!(
+                    lang,
+                    "无法识别路径 \"{}\"：{err}",
+                    "Invalid path \"{}\": {err}",
+                    "Неверный путь \"{}\": {err}",
+                    dir.display()
+                )
+            })?
+        }
         Some(dir) => {
-            return Err(format!(
+            return Err(localized!(
+                lang,
                 "这不是 Rummage 的数据目录（\"{}\"）。",
+                "\"{}\" is not a Rummage data directory.",
+                "\"{}\" не является папкой данных Rummage.",
                 dir.display()
             ));
         }
-        None => rummage_datadir::locate().map_err(|err| match err {
-            rummage_datadir::Error::Missing(_) | rummage_datadir::Error::Invalid { .. } => {
-                format!("{err}请先打开 Rummage。")
-            }
-            err => err.to_string(),
-        })?,
+        None => rummage_datadir::locate().map_err(|err| directory_error(lang, err))?,
     };
     Ok(dir)
 }
 
-pub async fn run(args: Args) -> Outcome {
+pub async fn run(args: Args, lang: Language, use_saved: bool) -> Outcome {
     let res = async {
-        let dir = data_dir(args.data_dir)?;
-        let exe = std::env::current_exe()
-            .map_err(|err| format!("无法确定 rummage-core 的位置：{err}"))?;
+        let dir = data_dir(lang, args.data_dir)?;
+        let exe = std::env::current_exe().map_err(|err| {
+            localized!(
+                lang,
+                "无法确定 rummage-core 的位置：{err}",
+                "Cannot locate rummage-core: {err}",
+                "Не удалось найти rummage-core: {err}"
+            )
+        })?;
         let client = client::connect_or_start(&dir, &exe, &mut None)
             .await
-            .map_err(connect_error)?;
-        let mut s = Session { client, next: 0 };
+            .map_err(|err| connect_error(lang, err))?;
+        let mut s = Session {
+            client,
+            next: 0,
+            lang,
+        };
+        if use_saved && let Ok(Reply::Appearance(a)) = s.request(Request::GetAppearance).await {
+            s.lang = language::resolve(a.language);
+        }
         match args.cmd {
             Cmd::Search(a) => run_search(&mut s, a, args.json).await,
             Cmd::Status => run_status(&mut s, args.json).await,

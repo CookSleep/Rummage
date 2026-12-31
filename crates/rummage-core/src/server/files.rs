@@ -61,6 +61,7 @@ fn row(state: &State, id: i64) -> Result<FileRow, ApiError> {
             ApiError::BAD_REQUEST,
             "找不到这个文件，它可能已从索引中移除。",
         )
+        .with_reason("file.missing")
     })
 }
 
@@ -85,6 +86,11 @@ pub(super) fn info(state: &State, id: i64) -> Result<Reply, ApiError> {
             stage: j.stage,
             attempts: u32::try_from(j.attempts).unwrap_or(0),
             last_error: j.last_error,
+            reason_code: j.reason_code,
+            reason_args: j
+                .reason_args
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
         }),
         segments: u32::try_from(idx.segments).unwrap_or(0),
         indexed_at: idx.indexed_at,
@@ -195,12 +201,12 @@ fn local_file(state: &State, id: i64) -> Result<(FileRow, &Path, Vec<u8>), ApiEr
     let f = row(state, id)?;
     let dir = &opened(state)?.dir;
     if f.missing {
-        return Err(bad("找不到文件所在的文件夹。".into()));
+        return Err(bad("找不到文件所在的文件夹。".into()).with_reason("file.folderMissing"));
     }
     if f.offline {
-        return Err(bad("文件所在的设备未连接。".into()));
+        return Err(bad("文件所在的设备未连接。".into()).with_reason("file.offline"));
     }
-    ensure_local(&f.path).map_err(|err| bad(err.to_string()))?;
+    ensure_local(&f.path).map_err(super::file_error)?;
     let qh = match &f.quick_hash {
         Some(h) => h.clone(),
         None => {

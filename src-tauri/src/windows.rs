@@ -1,5 +1,5 @@
 //! 界面进程的 Windows 平台接口。`edit` 用 `ShellExecuteExW` 的 “edit” 动词打开文件（在编辑器中打开脚本而不是执行它，
-//! 见 `search.rs` 的 `SCRIPT_EXTS`）；没有注册该动词时返回错误，由调用方改为在资源管理器中显示。
+//! 见 `open.rs` 的 `SCRIPT_EXTS`）；没有注册该动词时返回错误，由调用方改为在资源管理器中显示。
 //! 带 `SEE_MASK_FLAG_NO_UI`，失败时不弹出系统的错误框或“打开方式”对话框；在阻塞线程中调用。
 //! `default_app` 用 `AssocQueryStringW` 查扩展名的默认程序，供打开到命中位置（`open_at.rs`）判断是不是已知程序。
 //! `os_version` 从注册表读取系统名称与版本号、`local_time` 取本地时间，写进诊断包。
@@ -89,11 +89,19 @@ pub fn os_version() -> String {
         .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
     {
         Ok(key) => key,
-        Err(err) => return format!("未知（{err}）"),
+        Err(err) => {
+            return crate::i18n::localized!(
+                "未知（{err}）",
+                "Unknown ({err})",
+                "Неизвестно ({err})"
+            );
+        }
     };
     let text = |name: &str| key.get_string(name).unwrap_or_default();
-    format!(
+    crate::i18n::localized!(
         "{} {}（内部版本 {}.{}）",
+        "{} {} (build {}.{})",
+        "{} {} (сборка {}.{})",
         text("ProductName"),
         text("DisplayVersion"),
         text("CurrentBuild"),

@@ -22,7 +22,7 @@ import app.tauri.plugin.JSObject
  * 建立索引的前台服务（Android 15 起类型为 `mediaProcessing`，Android 14 为 `dataSync`），只负责让系统在应用退到后台时保留进程，索引本身在应用进程的后台服务中进行。
  * 由 Rust 侧（src-tauri/src/android/background.rs）按索引进度经 [StoragePlugin] 启停。
  * - 常驻通知显示进度，渠道为低重要度；点击打开应用。更新至少间隔 2 秒，避免被系统限流。
- *   因亮屏、过热暂停期间服务保持运行，通知标题改为“已暂停建立索引”，正文为暂停原因（`note`）；因未接电源暂停时服务停止，
+ *   因亮屏、过热暂停期间服务保持运行，通知标题改为“已暂停建立索引”，正文按暂停码（`pause`）显示原因；因未接电源暂停时服务停止，
  *   接上电源时由 [PowerJob] 唤醒。
  * - 正在建立索引（没有暂停原因）时持有部分唤醒锁：前台服务只保留进程，不阻止息屏后 CPU 休眠；暂停与停止时释放。
  *   锁有时限，每次进度更新时续期：处理卡住、进度长时间不动时自行释放，不让 CPU 空等。
@@ -59,12 +59,14 @@ class IndexService : Service() {
     BackgroundEvents.post("timeout")
     stopSelf()
     val nm = getSystemService(NotificationManager::class.java) ?: return
-    channels(nm)
-    val n = Notification.Builder(this, NOTICE_CHANNEL)
+    val ctx = localizedContext(this)
+    channels(ctx, nm)
+    val message = ctx.getString(R.string.rummage_quota)
+    val n = Notification.Builder(ctx, NOTICE_CHANNEL)
       .setSmallIcon(R.drawable.rummage_notification)
-      .setContentTitle("已暂停建立索引")
-      .setContentText("系统限制应用每天在后台最多运行 6 小时。打开 Rummage 即可继续。")
-      .setStyle(Notification.BigTextStyle().bigText("系统限制应用每天在后台最多运行 6 小时。打开 Rummage 即可继续。"))
+      .setContentTitle(ctx.getString(R.string.rummage_paused))
+      .setContentText(message)
+      .setStyle(Notification.BigTextStyle().bigText(message))
       .setContentIntent(openApp(this))
       .setAutoCancel(true)
       .build()
@@ -75,6 +77,7 @@ class IndexService : Service() {
     running = false
     hold(this)
     handler.removeCallbacksAndMessages(null)
+    updateQueued = false
     super.onDestroy()
   }
 
@@ -94,7 +97,7 @@ class IndexService : Service() {
     @Volatile private var done = 0L
     @Volatile private var total = 0L
     /** 暂停原因；为空时显示进度 */
-    @Volatile private var note: String? = null
+    @Volatile private var pause: String? = null
     private var shownAt = 0L
     private var updateQueued = false
     /** 只在主线程上读写（[hold]） */
@@ -102,7 +105,7 @@ class IndexService : Service() {
 
     /** 按是否正在建立索引持有或释放唤醒锁；在主线程上调用 */
     private fun hold(ctx: Context) {
-      val want = running && note == null
+      val want = running && pause == null
       val w = wake
       if (want) {
         // 不计引用：再次 acquire 只是续期
@@ -117,9 +120,9 @@ class IndexService : Service() {
       }
     }
 
-    fun channels(nm: NotificationManager) {
-      nm.createNotificationChannel(NotificationChannel(PROGRESS_CHANNEL, "建立索引", NotificationManager.IMPORTANCE_LOW))
-      nm.createNotificationChannel(NotificationChannel(NOTICE_CHANNEL, "提示", NotificationManager.IMPORTANCE_DEFAULT))
+    fun channels(ctx: Context, nm: NotificationManager) {
+      nm.createNotificationChannel(NotificationChannel(PROGRESS_CHANNEL, ctx.getString(R.string.rummage_channel_indexing), NotificationManager.IMPORTANCE_LOW))
+      nm.createNotificationChannel(NotificationChannel(NOTICE_CHANNEL, ctx.getString(R.string.rummage_channel_notices), NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     fun openApp(ctx: Context): PendingIntent? {
@@ -127,9 +130,18 @@ class IndexService : Service() {
       return PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun progress(ctx: Context): Notification {
+    /** 切换语言时立即用当前进度重绘，沿用同一通知和渠道。 */
+    fun refreshLanguage(app: Context) {
+      handler.post {
+        if (!running) return@post
+        app.getSystemService(NotificationManager::class.java)?.notify(PROGRESS_ID, progress(app))
+      }
+    }
+
+    private fun progress(context: Context): Notification {
+      val ctx = localizedContext(context)
       val nm = ctx.getSystemService(NotificationManager::class.java)
-      if (nm != null) channels(nm)
+      if (nm != null) channels(ctx, nm)
       shownAt = SystemClock.elapsedRealtime()
       val max = total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
       val cur = done.coerceAtMost(total).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -138,16 +150,27 @@ class IndexService : Service() {
         .setContentIntent(openApp(ctx))
         .setOngoing(true)
         .setOnlyAlertOnce(true)
-      val paused = note
-      if (paused != null) return b.setContentTitle("已暂停建立索引").setContentText(paused).build()
-      return b.setContentTitle("正在建立索引").setContentText("已完成 $done / 共 $total").setProgress(max, cur, max == 0).build()
+      val reason = when (pause) {
+        "screen_on" -> R.string.rummage_screen_on
+        "hot" -> R.string.rummage_hot
+        else -> null
+      }
+      if (reason != null) {
+        return b.setContentTitle(ctx.getString(R.string.rummage_paused))
+          .setContentText(ctx.getString(reason))
+          .build()
+      }
+      return b.setContentTitle(ctx.getString(R.string.rummage_indexing))
+        .setContentText(ctx.getString(R.string.rummage_progress, done, total))
+        .setProgress(max, cur, max == 0)
+        .build()
     }
 
     /** 启动服务；系统不允许从后台启动时返回 false */
-    fun start(ctx: Context, done: Long, total: Long, note: String?): Boolean {
+    fun start(ctx: Context, done: Long, total: Long, pause: String?): Boolean {
       this.done = done
       this.total = total
-      this.note = note
+      this.pause = pause
       return try {
         ctx.startForegroundService(Intent(ctx, IndexService::class.java))
         true
@@ -159,10 +182,10 @@ class IndexService : Service() {
     }
 
     /** 更新进度或暂停原因；距上次显示不到 2 秒时推迟到满 2 秒，期间的更新合并为一次 */
-    fun update(ctx: Context, done: Long, total: Long, note: String?) {
+    fun update(ctx: Context, done: Long, total: Long, pause: String?) {
       this.done = done
       this.total = total
-      this.note = note
+      this.pause = pause
       if (!running) return
       val app = ctx.applicationContext
       handler.post {

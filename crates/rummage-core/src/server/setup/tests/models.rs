@@ -42,6 +42,7 @@ fn verify_and_delete_models() {
     let task = finished(&mut rx);
     assert_eq!(task.kind, ModelTaskKind::Verify);
     assert_eq!(task.state, ModelTaskState::Cancelled);
+    assert_eq!(task.reason.as_deref(), Some("model.cancelled"));
     assert_eq!(task.message.as_deref(), Some("已取消校验。"));
     assert_eq!(setup(&state).model.verified, None);
 
@@ -113,6 +114,7 @@ fn verify_and_delete_models() {
         Ok(Reply::Done)
     );
     let task = finished(&mut rx);
+    assert_eq!(task.reason.as_deref(), Some("model.partialDeleted"));
     assert_eq!(task.message.as_deref(), Some("已删除下载了一部分的文件。"));
     assert!(!part.exists());
     // 校验记录随删除清除：再放回同样大小的文件也不算校验过
@@ -218,6 +220,8 @@ fn selftest_waits_for_model_task() {
         done: 0,
         total: 0,
         speed: None,
+        reason: None,
+        args: Default::default(),
         message: None,
     };
     for kind in [
@@ -261,6 +265,11 @@ fn import_runs_in_background() {
     assert_eq!(respond(&state, body), Ok(Reply::Done));
     let task = finished(&mut rx);
     assert_eq!(task.state, ModelTaskState::Failed);
+    assert_eq!(task.reason.as_deref(), Some("model.unknownImport"));
+    assert_eq!(
+        task.args["file"],
+        rummage_proto::ErrorArg::Str("odd.gguf".into())
+    );
     assert!(
         task.message
             .unwrap()

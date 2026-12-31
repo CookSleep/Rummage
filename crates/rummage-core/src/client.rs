@@ -111,6 +111,9 @@ async fn hello<S: AsyncRead + AsyncWrite>(
             welcome,
             server_pid,
         }),
+        Err(err) if err.code == ApiError::PROTOCOL_MISMATCH => {
+            Err(ConnectError::Rejected(ApiError::protocol_mismatch()))
+        }
         Err(err) => Err(ConnectError::Rejected(err)),
     }
 }
@@ -273,7 +276,10 @@ pub async fn connect_or_start(
         tokio::time::sleep(Duration::from_millis(100)).await;
         // 管道出现到令牌写入之间有极短的间隔，期间可能读到上次的令牌而被拒绝，一并重试
         let res = try_connect(&pipe, dir).await;
-        if res.is_ok() || begin.elapsed() >= Duration::from_secs(10) {
+        if res.is_ok()
+            || matches!(&res, Err(ConnectError::Rejected(e)) if e.code == ApiError::PROTOCOL_MISMATCH)
+            || begin.elapsed() >= Duration::from_secs(10)
+        {
             return res;
         }
         let Some(exit) = own.as_mut() else {
@@ -297,6 +303,21 @@ mod local_tests {
     use rummage_index::DbError;
 
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_protocol_rejection_is_structured() {
+        let (client, mut server) = tokio::io::duplex(1024);
+        write_line(
+            &mut server,
+            r#"{"Err":{"code":"protocol_mismatch","message":"old"}}"#,
+        )
+        .await
+        .unwrap();
+        let Err(ConnectError::Rejected(err)) = hello(client, "token", 0).await else {
+            panic!("应拒绝协议不匹配的连接")
+        };
+        assert_eq!(err, ApiError::protocol_mismatch());
+    }
 
     #[tokio::test]
     async fn connect_local_handshake_and_request() {

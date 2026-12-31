@@ -79,6 +79,7 @@ fn device_lost_blacklists_gpu() {
     );
     let list = blacklist();
     assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["reason_code"], "driverError");
     assert_eq!(list[0]["key"]["description"], "测试显卡");
     assert_eq!(list[0]["key"]["driver"], "1.0");
     let reason = list[0]["reason"].as_str().unwrap();
@@ -98,6 +99,7 @@ fn device_lost_blacklists_gpu() {
     );
     let list = blacklist();
     assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["reason_code"], "deviceLost");
     assert!(list[0]["reason"].as_str().unwrap().contains("device lost"));
     // 重复出错不重复记录
     assert_eq!(lock(&shared.disabled).keys.len(), 1);
@@ -375,6 +377,11 @@ fn stuck_gpu_falls_back_to_cpu() {
         assert!(Instant::now() < deadline, "应写入屏蔽记录");
         thread::sleep(Duration::from_millis(20));
     }
+    let records = selftest::gpu_records(&cache, &[]);
+    assert_eq!(
+        records.blocked[0].reason_code.as_deref(),
+        Some("workerStuck")
+    );
 }
 
 #[test]
@@ -403,6 +410,7 @@ fn stuck_cpu_stops_content_recognition() {
     assert_eq!(e.builds.load(Ordering::Relaxed), builds);
     let s = e.status();
     assert_eq!(s.state, IndexState::Error);
+    assert_eq!(s.error_reason.as_deref(), Some("index.workerStuck"));
     assert!(s.error.unwrap().contains("无法结束"));
 }
 #[test]

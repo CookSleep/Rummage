@@ -93,9 +93,10 @@ pub use options::PREFERRED_DEVICE_KEY;
 pub use options::{Config, Disabled, DisabledGpus, DriverEvents, EngineSpec, Factory, Options};
 pub(crate) use options::{ONBOARDED_KEY, ONBOARDING_STEP_KEY};
 pub(crate) use prep::reason::label;
+pub use rebuild::affected_index_kinds;
 pub(crate) use rebuild::void_kinds;
 // 参数表中的值；缺少或不合法时用默认值
-pub(crate) use rummage_proto::params::{float, int, value as param};
+pub(crate) use rummage_proto::params::{float, int};
 use schedule::schedule;
 
 // 粗排向量由 rummage-embed 截断，rummage-index 按自己的维数存储，两边必须一致
@@ -282,11 +283,11 @@ struct Shared {
     last_released: Mutex<Option<Arc<AtomicBool>>>,
     no_model: AtomicBool,
     /// 只有 NPU 模型、NPU 却用不了（本次运行停用或已屏蔽）时给用户的说明，`no_model` 时代替缺少模型的提示（`Shared::npu_note`）
-    npu_note: Mutex<Option<String>>,
+    npu_note: Mutex<Option<rummage_proto::ApiError>>,
     /// 当前引擎没有加载 mmproj
     no_mmproj: AtomicBool,
     /// 推理后端创建失败的原因
-    error: Mutex<Option<String>>,
+    error: Mutex<Option<rummage_proto::ApiError>>,
     /// 已放弃等待、还在运行的任务线程（`prep`）
     stuck: Arc<prep::Stuck>,
     /// 已解码、等待推理的音频采样与视频帧占用的内存（`prep`）
@@ -382,7 +383,7 @@ impl Shared {
         }
     }
 
-    fn set_error(&self, error: Option<String>, out: &Sender<Msg>) {
+    fn set_error(&self, error: Option<rummage_proto::ApiError>, out: &Sender<Msg>) {
         let mut cur = lock(&self.error);
         if *cur != error {
             *cur = error;
@@ -446,7 +447,9 @@ impl Shared {
             state,
             paused,
             slow: paused.is_none() && self.slow.load(Ordering::Relaxed),
-            error,
+            error_reason: error.as_ref().and_then(|e| e.reason.clone()),
+            error_args: error.as_ref().map(|e| e.args.clone()).unwrap_or_default(),
+            error: error.map(|e| e.message),
             total: 0,
             done: 0,
             failed: 0,
@@ -751,9 +754,9 @@ impl Pipeline {
         // 换哪个设备在这里同步决定（驱动证据门槛），下面新建的引擎不会先初始化别的显卡
         if self.shared.drop_engine(&engine.0, &err, start) {
             let (s, e) = (self.shared.clone(), engine.0.clone());
-            let (lost, msg) = (engine::lost(&err), err.to_string());
+            let (code, msg) = (engine::block_reason(&err), err.to_string());
             spawn("gpu-verdict".into(), move || {
-                s.judge_gpu(&e, lost, &msg, start)
+                s.judge_gpu(&e, code, &msg, start)
             });
         }
         self.shared.wake();

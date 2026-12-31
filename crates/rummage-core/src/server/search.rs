@@ -30,8 +30,8 @@ use rummage_index::{
     ensure_local, normalize_rel,
 };
 use rummage_proto::{
-    ApiError, ParamKind, Reply, Request, SearchHit, SegmentHit, SemanticUnavailable, Snippet,
-    params,
+    ApiError, ErrorArg, ParamKind, Reply, Request, SearchHit, SegmentHit, SemanticUnavailable,
+    Snippet, params,
 };
 
 use super::{State, api_error, lock, opened};
@@ -147,13 +147,19 @@ fn image_vector(
     text: &str,
     too_long: &mut bool,
 ) -> Result<Option<(Vec<f32>, Space)>, ApiError> {
-    ensure_local(path).map_err(|err| api_error(ApiError::BAD_REQUEST, err.to_string()))?;
+    ensure_local(path).map_err(super::file_error)?;
     let meta = std::fs::metadata(path).map_err(|err| {
         log::warn!("无法读取以图搜图的图片 {}：{err}", path.display());
         api_error(
             ApiError::BAD_REQUEST,
             format!("无法读取这张图片：{}", rummage_index::io_cause(&err)),
         )
+        .with_reason(match rummage_index::io_kind(&err) {
+            rummage_index::IoCause::Busy => "file.busy",
+            rummage_index::IoCause::NotFound => "file.missing",
+            rummage_index::IoCause::Denied => "file.permissionDenied",
+            rummage_index::IoCause::Other => "file.readFailed",
+        })
     })?;
     let mtime = meta
         .modified()
@@ -170,15 +176,26 @@ fn image_vector(
     }
     let rgb =
         rummage_media::prepare(path, tier, params::max_image_pixels(&values)).map_err(|err| {
-            let msg = match err {
-                // 错误本身说“不识别内容”，是给建立索引用的
-                rummage_media::Error::TooLarge { .. } => format!(
-                    "这张图片的像素数超过设置中的“{}”，无法用于搜索。",
-                    pipeline::label("max_image_mp")
-                ),
-                err => err.to_string(),
+            use rummage_media::Error;
+            let bad = |reason: &str| {
+                api_error(ApiError::BAD_REQUEST, err.to_string()).with_reason(reason)
             };
-            api_error(ApiError::BAD_REQUEST, msg)
+            match err {
+                Error::TooLarge { .. } => api_error(
+                    ApiError::BAD_REQUEST,
+                    format!(
+                        "这张图片的像素数超过设置中的“{}”，无法用于搜索。",
+                        pipeline::label("max_image_mp")
+                    ),
+                )
+                .with_reason("search.imageTooLarge"),
+                Error::Decode { .. } => bad("search.decodeFailed"),
+                Error::Io { .. } => bad("image.readFailed"),
+                Error::UnsupportedSize { width, height } => bad("reason.invalidDimensions")
+                    .arg("width", ErrorArg::Int(width.into()))
+                    .arg("height", ErrorArg::Int(height.into())),
+                Error::InvalidPixels { .. } => bad("reason.invalidPixels"),
+            }
         })?;
     let input = Input::ImageQuery {
         rgb,
@@ -303,7 +320,8 @@ pub(super) fn request(
                     return Err(api_error(
                         ApiError::BAD_REQUEST,
                         "这个文件还没有建好索引，暂时不能找相似。",
-                    ));
+                    )
+                    .with_reason("search.notIndexed"));
                 };
                 filter.exclude_file = Some(sim.file_id);
                 modality = Some(m);
@@ -389,7 +407,7 @@ pub(super) fn request(
     };
     let hits = rummage_index::search(db, index, &query).map_err(|err| match err {
         DbError::Cancelled => api_error(ApiError::CANCELLED, err.to_string()),
-        err => api_error(ApiError::UNAVAILABLE, err.to_string()),
+        err => super::unavailable(err),
     })?;
     let mut hits: Vec<SearchHit> = hits
         .into_iter()

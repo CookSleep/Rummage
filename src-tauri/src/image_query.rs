@@ -15,8 +15,8 @@ use rummage_proto::ApiError;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Window};
 
+use crate::core::error;
 use crate::data::DataDir;
-use crate::search::error;
 
 /// 保留的令牌数
 const KEEP: usize = 16;
@@ -81,7 +81,11 @@ fn is_image(path: &Path) -> bool {
 #[tauri::command]
 pub async fn pick_image<R: Runtime>(app: tauri::AppHandle<R>) -> Option<ImageQuery> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let dialog = crate::file_dialog(&app, "选择图片").add_filter("图片", IMAGE_EXTS);
+    let dialog = crate::file_dialog(
+        &app,
+        crate::i18n::t("选择图片", "Choose an image", "Выберите изображение"),
+    )
+    .add_filter(crate::i18n::t("图片", "Images", "Изображения"), IMAGE_EXTS);
     dialog.pick_file(move |file| {
         let _ = tx.send(file);
     });
@@ -133,7 +137,7 @@ fn paste_name(name: &str, mime: &str) -> Option<String> {
         .collect();
     let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
     let name = if name.is_empty() {
-        "粘贴的图片"
+        crate::i18n::t("粘贴的图片", "Pasted image", "Изображение из буфера обмена")
     } else {
         name
     };
@@ -156,8 +160,17 @@ pub async fn paste_image<R: Runtime>(
     name: String,
     mime: String,
 ) -> Result<ImageQuery, ApiError> {
-    let name =
-        paste_name(&name, &mime).ok_or_else(|| error(ApiError::BAD_REQUEST, "请粘贴图片文件。"))?;
+    let name = paste_name(&name, &mime).ok_or_else(|| {
+        error(
+            ApiError::BAD_REQUEST,
+            crate::i18n::t(
+                "请粘贴图片文件。",
+                "Paste an image file.",
+                "Вставьте файл изображения.",
+            ),
+        )
+        .with_reason("image.invalidPaste")
+    })?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
         base64::engine::general_purpose::STANDARD.decode(data)
     })
@@ -165,7 +178,17 @@ pub async fn paste_image<R: Runtime>(
     .ok()
     .and_then(Result::ok)
     .filter(|b| !b.is_empty())
-    .ok_or_else(|| error(ApiError::BAD_REQUEST, "无法读取粘贴的图片。"))?;
+    .ok_or_else(|| {
+        error(
+            ApiError::BAD_REQUEST,
+            crate::i18n::t(
+                "无法读取粘贴的图片。",
+                "Could not read the pasted image.",
+                "Не удалось прочитать изображение из буфера обмена.",
+            ),
+        )
+        .with_reason("image.readFailed")
+    })?;
     // 每张图片放在单独的子目录中，文件名保持原样
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let root = paste_dir(app.state::<DataDir>().dir()?);
@@ -178,7 +201,15 @@ pub async fn paste_image<R: Runtime>(
     };
     if let Err(err) = written {
         log::warn!("无法保存粘贴的图片：{err}");
-        return Err(error(ApiError::INTERNAL, "无法保存粘贴的图片。"));
+        return Err(error(
+            ApiError::INTERNAL,
+            crate::i18n::t(
+                "无法保存粘贴的图片。",
+                "Could not save the pasted image.",
+                "Не удалось сохранить изображение из буфера обмена.",
+            ),
+        )
+        .with_reason("image.saveFailed"));
     }
     let tokens = app.state::<ImageTokens>();
     let query = tokens.insert(path);
@@ -238,18 +269,19 @@ mod tests {
     #[test]
     fn tokens_bounded() {
         let t = ImageTokens::default();
-        let first = t.insert(PathBuf::from(r"D:\图\a.jpg"));
+        let dir = Path::new("D:/图");
+        let first = t.insert(dir.join("a.jpg"));
         assert_eq!(first.name, "a.jpg");
-        assert_eq!(t.path(first.token), Some(PathBuf::from(r"D:\图\a.jpg")));
+        assert_eq!(t.path(first.token), Some(dir.join("a.jpg")));
         let mut last = first.clone();
         for i in 0..KEEP {
-            last = t.insert(PathBuf::from(format!(r"D:\图\{i}.png")));
+            last = t.insert(dir.join(format!("{i}.png")));
         }
         // 最早的令牌已失效，最近的仍有效
         assert_eq!(t.path(first.token), None);
         assert_eq!(
             t.path(last.token),
-            Some(PathBuf::from(format!(r"D:\图\{}.png", KEEP - 1)))
+            Some(dir.join(format!("{}.png", KEEP - 1)))
         );
         assert_eq!(t.path(999), None);
     }

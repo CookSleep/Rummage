@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub use params::{Group, ParamDef, ParamKind, ParamValue};
-pub use settings::{Appearance, FontMode, Notice};
+pub use settings::{Appearance, FontMode, Language, LanguageMode, Notice};
 pub use setup::{AUTO_DEVICE, CPU_DEVICE};
 pub use setup::{
     BlockedGpu, DeviceResult, DeviceSpeed, DeviceStatus, Estimate, GpuState, KindTotal,
@@ -23,7 +23,7 @@ pub use setup::{
 };
 
 /// 首次发布前保持 1；发布后每次修改消息类型都要加 1。
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -56,9 +56,50 @@ pub struct ApiError {
     pub code: String,
     /// 给用户看的中文整句
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub args: ErrorArgs,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ErrorArg {
+    Str(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+}
+
+pub type ErrorArgs = BTreeMap<String, ErrorArg>;
+
 impl ApiError {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            reason: None,
+            args: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_reason(mut self, reason: &str) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    pub fn arg(mut self, key: &str, value: ErrorArg) -> Self {
+        self.args.insert(key.into(), value);
+        self
+    }
+
+    pub fn protocol_mismatch() -> Self {
+        Self::new(
+            Self::PROTOCOL_MISMATCH,
+            "Rummage 与后台服务的协议版本不一致，请退出并重新启动 Rummage。若仍有问题，请重新安装。",
+        ).with_reason("core.protocolMismatch")
+    }
+
     pub const UNAUTHORIZED: &str = "unauthorized";
     pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
     pub const BAD_REQUEST: &str = "bad_request";
@@ -528,6 +569,10 @@ pub struct JobInfo {
     pub attempts: u32,
     /// 给用户看的中文整句
     pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reason_args: ErrorArgs,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -549,6 +594,10 @@ pub struct FailedFile {
     pub kind: String,
     /// 给用户看的中文整句
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reason_args: ErrorArgs,
     /// 失败的时间（Unix 毫秒）
     pub failed_at: i64,
     /// 能否重试：加密文档不能
@@ -694,6 +743,10 @@ pub struct IndexStatus {
     pub backend: Option<String>,
     /// `state` 为 `error` 时的原因，中文整句；为 `no_model` 时是只有 NPU 模型、NPU 却用不了的说明，缺少模型时为空
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub error_args: ErrorArgs,
     /// 按最近的处理速度估算的剩余秒数；数据不足、暂停、出错或空闲时为空
     pub eta_s: Option<u64>,
     /// 按新设置重建的进度；没有要重建的文件时为空。要重建的文件在上面的计数中算作已完成（旧索引照常可搜）
@@ -731,9 +784,13 @@ pub enum Reply {
         values: BTreeMap<String, ParamValue>,
     },
     Done,
-    /// 已完成，但有需要告诉用户的情况（参数已保存、却没能安排重建索引），内容是中文整句
+    /// 操作已完成，界面按原因显示提示，没有对应译文时使用 message。
     DoneWithWarning {
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        args: ErrorArgs,
     },
     Roots {
         roots: Vec<RootInfo>,
@@ -780,6 +837,10 @@ pub enum Reply {
     /// 磁盘未连接、不可写、版本过新、被占用、升级失败等清除也无济于事的为否
     DbStatus {
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_reason: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        error_args: ErrorArgs,
         rebuildable: bool,
     },
     History {

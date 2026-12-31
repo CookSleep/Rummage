@@ -6,10 +6,9 @@ use rummage_proto::{ApiError, FolderFilterEntry, Reply, Request};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
-use crate::core;
 #[cfg(desktop)]
-use crate::search::error;
-use crate::search::unexpected;
+use crate::core::error;
+use crate::core::{self, unexpected};
 
 /// 对应前端 `src/types.ts` 的 `FolderFilter`
 #[derive(Debug, Serialize)]
@@ -93,15 +92,27 @@ pub async fn pick_subfolder<R: Runtime>(
     let Some(root) = roots.into_iter().find(|r| r.id == root_id) else {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "此文件夹已不在索引中，请重新打开搜索页。",
-        ));
+            crate::i18n::t(
+                "此文件夹已不在索引中，请重新打开搜索页。",
+                "This folder is no longer indexed. Reopen the search page.",
+                "Эта папка больше не индексируется. Снова откройте страницу поиска.",
+            ),
+        )
+        .with_reason("folder.noLongerIndexed"));
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
-    crate::file_dialog(&app, "选择子文件夹")
-        .set_directory(&root.path)
-        .pick_folder(move |dir| {
-            let _ = tx.send(dir);
-        });
+    crate::file_dialog(
+        &app,
+        crate::i18n::t(
+            "选择子文件夹",
+            "Select subfolder",
+            "Выберите вложенную папку",
+        ),
+    )
+    .set_directory(&root.path)
+    .pick_folder(move |dir| {
+        let _ = tx.send(dir);
+    });
     let Some(dir) = rx.await.ok().flatten() else {
         return Ok(None);
     };
@@ -109,8 +120,13 @@ pub async fn pick_subfolder<R: Runtime>(
         log::warn!("无法读取所选文件夹的路径：{err}");
         error(
             ApiError::BAD_REQUEST,
-            "无法读取所选文件夹的路径，请重新选择。",
+            crate::i18n::t(
+                "无法读取所选文件夹的路径，请重新选择。",
+                "Could not read the selected folder path. Select the folder again.",
+                "Не удалось прочитать путь к выбранной папке. Выберите папку ещё раз.",
+            ),
         )
+        .with_reason("folder.pathUnreadable")
     })?;
     locate(&app, root_id, path.to_string_lossy().into_owned())
         .await

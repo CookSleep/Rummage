@@ -21,8 +21,8 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 use tauri_plugin_window_state::AppHandleExt;
 
+use crate::core::error;
 use crate::releases::{NETWORK, proxy_route};
-use crate::search::error;
 use crate::update_store::{
     META_FILE, Meta, Progress, UPDATE, acquire, busy, clear_stale, is_locked, parse_version,
     read_meta, save_error, updates_dir,
@@ -70,22 +70,60 @@ fn save(dir: &Path, version: &str, bytes: &[u8]) -> io::Result<()> {
 fn install_error(err: Error) -> ApiError {
     let Error::Io(err) = err else {
         return match err {
-            Error::InvalidUpdaterFormat | Error::BinaryNotFoundInArchive => {
-                error(UPDATE, "安装包格式无效，请重新下载。")
-            }
-            err => error(UPDATE, format!("安装更新失败：{err}")),
+            Error::InvalidUpdaterFormat | Error::BinaryNotFoundInArchive => error(
+                UPDATE,
+                crate::i18n::t(
+                    "安装包格式无效，请重新下载。",
+                    "Invalid installer format. Download the installer again.",
+                    "Неверный формат установщика. Скачайте его ещё раз.",
+                ),
+            )
+            .with_reason("update.invalidInstaller"),
+            err => error(
+                UPDATE,
+                crate::i18n::localized!(
+                    "安装更新失败：{err}",
+                    "Could not install the update. {err}",
+                    "Не удалось установить обновление. {err}"
+                ),
+            )
+            .with_reason("update.installFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string())),
         };
     };
     if is_locked(&err) {
-        return error(UPDATE, "安装程序文件被占用，请稍后重试。");
+        return error(
+            UPDATE,
+            crate::i18n::t(
+                "安装程序文件被占用，请稍后重试。",
+                "The installer is in use. Try again later.",
+                "Установщик занят. Повторите попытку позже.",
+            ),
+        )
+        .with_reason("update.installerBusy");
     }
     match err.kind() {
-        ErrorKind::StorageFull => error(UPDATE, "磁盘空间不足，无法写入安装程序。"),
+        ErrorKind::StorageFull => error(UPDATE, crate::i18n::t(
+            "磁盘空间不足，无法写入安装程序。",
+            "There is not enough disk space to write the installer.",
+            "На диске недостаточно места для сохранения установщика.",
+        )).with_reason("update.installerDiskFull"),
         ErrorKind::PermissionDenied => {
-            error(UPDATE, "没有权限写入或启动安装程序，可能被安全软件拦截。")
+            error(UPDATE, crate::i18n::t(
+                "没有权限写入或启动安装程序，可能被安全软件拦截。",
+                "Permission to write or launch the installer was denied. Check your security software.",
+                "Нет разрешения на запись или запуск установщика. Проверьте настройки защитного ПО.",
+            )).with_reason("update.installDenied")
         }
-        ErrorKind::NotFound => error(UPDATE, "找不到安装程序，可能被安全软件删除，请重新下载。"),
-        _ => error(UPDATE, format!("安装更新失败：{err}")),
+        ErrorKind::NotFound => error(UPDATE, crate::i18n::t(
+            "找不到安装程序，可能被安全软件删除，请重新下载。",
+            "The installer is missing. Check your security software and download it again.",
+            "Установщик не найден. Проверьте настройки защитного ПО и скачайте установщик ещё раз.",
+        )).with_reason("update.installerMissing"),
+        _ => error(UPDATE, crate::i18n::localized!(
+            "安装更新失败：{err}",
+            "Could not install the update. {err}", "Не удалось установить обновление. {err}",
+        )).with_reason("update.installFailed").arg("detail", rummage_proto::ErrorArg::Str(err.to_string())),
     }
 }
 
@@ -138,7 +176,18 @@ async fn check<R: Runtime>(app: &AppHandle<R>, any: bool) -> Result<Update, ApiE
     #[cfg(debug_assertions)]
     let builder = match std::env::var("RUMMAGE_UPDATER_ENDPOINT") {
         Ok(url) => {
-            let invalid = |err: String| error(UPDATE, format!("更新源地址无效：{err}"));
+            let invalid = |err: String| {
+                error(
+                    UPDATE,
+                    crate::i18n::localized!(
+                        "更新源地址无效：{err}",
+                        "Invalid update URL. {err}",
+                        "Неверный URL обновления. {err}"
+                    ),
+                )
+                .with_reason("update.invalidUrl")
+                .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+            };
             let url = reqwest::Url::parse(&url).map_err(|err| invalid(err.to_string()))?;
             builder
                 .endpoints(vec![url])
@@ -146,21 +195,69 @@ async fn check<R: Runtime>(app: &AppHandle<R>, any: bool) -> Result<Update, ApiE
         }
         Err(_) => builder,
     };
-    let updater = builder
-        .build()
-        .map_err(|err| error(UPDATE, format!("初始化更新失败：{err}")))?;
+    let updater = builder.build().map_err(|err| {
+        error(
+            UPDATE,
+            crate::i18n::localized!(
+                "初始化更新失败：{err}",
+                "Could not initialize the updater. {err}",
+                "Не удалось запустить средство обновления. {err}"
+            ),
+        )
+        .with_reason("update.initFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })?;
     match updater.check().await {
         Ok(Some(update)) => Ok(update),
-        Ok(None) => Err(error(UPDATE, "更新源中暂无新的版本。")),
-        Err(Error::ReleaseNotFound) => Err(error(UPDATE, "未找到更新包信息。")),
-        Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => {
-            Err(error(UPDATE, "更新包信息中没有适用于当前系统的安装包。"))
-        }
+        Ok(None) => Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "更新源中暂无新的版本。",
+                "No newer version is available from this source.",
+                "В этом источнике нет более новой версии.",
+            ),
+        )
+        .with_reason("update.noRelease")),
+        Err(Error::ReleaseNotFound) => Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "未找到更新包信息。",
+                "Update package information was not found.",
+                "Сведения о пакете обновления не найдены.",
+            ),
+        )
+        .with_reason("update.missingInfo")),
+        Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "更新包信息中没有适用于当前系统的安装包。",
+                "No installer is available for this system.",
+                "Для этой системы нет установщика.",
+            ),
+        )
+        .with_reason("update.unsupported")),
         Err(err @ (Error::Reqwest(_) | Error::Network(_))) => {
             log::warn!("检查更新包失败：{err}");
-            Err(error(NETWORK, "网络连接失败，请检查网络和代理设置后重试。"))
+            Err(error(
+                NETWORK,
+                crate::i18n::t(
+                    "网络连接失败，请检查网络和代理设置后重试。",
+                    "Connection failed. Check your network and proxy settings and try again.",
+                    "Не удалось подключиться. Проверьте сеть и настройки прокси-сервера и повторите попытку.",
+                ),
+            )
+            .with_reason("update.network"))
         }
-        Err(err) => Err(error(UPDATE, format!("检查更新包失败：{err}"))),
+        Err(err) => Err(error(
+            UPDATE,
+            crate::i18n::localized!(
+                "检查更新包失败：{err}",
+                "Could not check the update package. {err}",
+                "Не удалось проверить пакет обновления. {err}"
+            ),
+        )
+        .with_reason("update.checkFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))),
     }
 }
 
@@ -176,7 +273,18 @@ pub async fn update_ready<R: Runtime>(app: AppHandle<R>) -> Result<Option<String
         read_saved(&dir, &current).map(|(meta, _)| meta.version)
     })
     .await
-    .map_err(|err| error(ApiError::INTERNAL, format!("校验更新包异常结束：{err}")))
+    .map_err(|err| {
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::localized!(
+                "校验更新包异常结束：{err}",
+                "Update verification stopped unexpectedly. {err}",
+                "Проверка обновления неожиданно прервалась. {err}"
+            ),
+        )
+        .with_reason("update.verifyFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })
 }
 
 /// 下载 version 对应的更新包并保存（覆盖旧包），下载进度经 on_progress 传给前端。
@@ -190,7 +298,15 @@ pub async fn update_download<R: Runtime>(
     let _busy = acquire()?;
     let mut update = check(&app, false).await?;
     if parse_version(&update.version) != parse_version(&version) {
-        return Err(error(UPDATE, "更新包信息尚未同步到最新版本，请稍后重试。"));
+        return Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "更新包信息尚未同步到最新版本，请稍后重试。",
+                "Update information is still syncing. Try again later.",
+                "Сведения об обновлении ещё синхронизируются. Повторите попытку позже.",
+            ),
+        )
+        .with_reason("update.syncing"));
     }
     // 插件下载默认不设超时，网络卡住时按钮会一直停在下载中
     update.timeout = Some(Duration::from_secs(600));
@@ -213,25 +329,63 @@ pub async fn update_download<R: Runtime>(
         .map_err(|err| {
             log::warn!("下载更新包失败：{err}");
             match err {
-                Error::Reqwest(err) if err.is_timeout() => {
-                    error(NETWORK, "下载更新包超时，请重试。")
-                }
-                Error::Reqwest(_) | Error::Network(_) => {
-                    error(NETWORK, "网络连接失败，请检查网络和代理设置后重试。")
-                }
+                Error::Reqwest(err) if err.is_timeout() => error(
+                    NETWORK,
+                    crate::i18n::t(
+                        "下载更新包超时，请重试。",
+                        "The update download timed out. Try again.",
+                        "Истекло время ожидания загрузки обновления. Повторите попытку.",
+                    ),
+                )
+                .with_reason("update.downloadTimeout"),
+                Error::Reqwest(_) | Error::Network(_) => error(
+                    NETWORK,
+                    crate::i18n::t(
+                        "网络连接失败，请检查网络和代理设置后重试。",
+                        "Connection failed. Check your network and proxy settings and try again.",
+                        "Не удалось подключиться. Проверьте сеть и настройки прокси-сервера и повторите попытку.",
+                    ),
+                )
+                .with_reason("update.network"),
                 Error::Minisign(_)
                 | Error::Base64(_)
                 | Error::SignatureUtf8(_)
                 | Error::MissingSignedVersion
-                | Error::SignedVersionMismatch { .. } => error(UPDATE, "更新包签名校验失败。"),
-                err => error(UPDATE, format!("下载更新包失败：{err}")),
+                | Error::SignedVersionMismatch { .. } => error(
+                    UPDATE,
+                    crate::i18n::t(
+                        "更新包签名校验失败。",
+                        "Update signature verification failed.", "Не удалось проверить подпись обновления.",
+                    ),
+                )
+                .with_reason("update.invalidSignature"),
+                err => error(
+                    UPDATE,
+                    crate::i18n::localized!(
+                        "下载更新包失败：{err}",
+                        "Could not download the update. {err}", "Не удалось скачать обновление. {err}"
+                    ),
+                )
+                .with_reason("update.downloadFailed")
+                .arg("detail", rummage_proto::ErrorArg::Str(err.to_string())),
             }
         })?;
     let dir = updates_dir(&app)?;
     let saved = update.version.clone();
     tauri::async_runtime::spawn_blocking(move || save(&dir, &saved, &bytes))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("保存更新包异常结束：{err}")))?
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "保存更新包异常结束：{err}",
+                    "Saving the update stopped unexpectedly. {err}",
+                    "Сохранение обновления неожиданно прервалось. {err}"
+                ),
+            )
+            .with_reason("update.saveFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })?
         .map_err(|err| {
             log::warn!("保存更新包失败：{err}");
             save_error(err)
@@ -251,8 +405,29 @@ pub async fn update_install<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErro
     let current = app.package_info().version.clone();
     let (meta, bytes) = tauri::async_runtime::spawn_blocking(move || read_saved(&dir, &current))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("校验更新包异常结束：{err}")))?
-        .ok_or_else(|| error(UPDATE, "本地安装包已失效，请重新下载。"))?;
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "校验更新包异常结束：{err}",
+                    "Update verification stopped unexpectedly. {err}",
+                    "Проверка обновления неожиданно прервалась. {err}"
+                ),
+            )
+            .with_reason("update.verifyFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })?
+        .ok_or_else(|| {
+            error(
+                UPDATE,
+                crate::i18n::t(
+                    "本地安装包已失效，请重新下载。",
+                    "The local installer is no longer valid. Download it again.",
+                    "Локальный установщик больше не пригоден для установки. Скачайте его ещё раз.",
+                ),
+            )
+            .with_reason("update.expired")
+        })?;
     let cached = DOWNLOADED
         .lock()
         .expect(LOCK)
@@ -276,7 +451,18 @@ pub async fn update_install<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErro
     core::shutdown(&app).await;
     let result = tauri::async_runtime::spawn_blocking(move || update.install(bytes))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("安装更新异常结束：{err}")))
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "安装更新异常结束：{err}",
+                    "Installation stopped unexpectedly. {err}",
+                    "Установка неожиданно прервалась. {err}"
+                ),
+            )
+            .with_reason("update.installFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })
         .and_then(|res| {
             res.map_err(|err| {
                 log::warn!("安装更新失败：{err}");

@@ -29,6 +29,26 @@ fn params_persist_across_restart() {
 }
 
 #[test]
+fn parameter_error_includes_bounds() {
+    use rummage_proto::ErrorArg::{Int, Str};
+    let dir = crate::test_dir();
+    let state = open(dir.path());
+    let err = respond(
+        Request::SetParam {
+            key: "result_limit".into(),
+            value: ParamValue::Int(100_000),
+        },
+        &state,
+    )
+    .unwrap_err();
+    assert_eq!(err.reason.as_deref(), Some("param.outOfRange"));
+    assert_eq!(err.args["key"], Str("result_limit".into()));
+    assert_eq!(err.args["min"], Int(10));
+    assert_eq!(err.args["max"], Int(500));
+    assert_eq!(state.params(), params::defaults());
+}
+
+#[test]
 fn invalid_stored_params_dropped() {
     let dir = crate::test_dir();
     {
@@ -146,7 +166,9 @@ fn add_root_scans() {
     )
     .unwrap_err();
     assert_eq!(err.code, ApiError::BAD_REQUEST);
-    assert!(err.message.contains("已包含"), "{}", err.message);
+    assert_eq!(err.reason.as_deref(), Some("folder.exists"));
+    assert_eq!(err.args["path"], rummage_proto::ErrorArg::Str(root.path));
+    assert!(err.message.contains("已添加过"), "{}", err.message);
 
     // 启动对账与 AddRoot 的扫描可能都扫到这个根目录，先把排队的结束事件取完再重新对账
     state.queue_scan(ScanJob::All);

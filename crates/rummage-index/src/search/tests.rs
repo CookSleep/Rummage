@@ -501,7 +501,12 @@ fn text_query_finds_video_windows() {
 #[test]
 fn aggregates_by_file() {
     let f = Fixture::new();
-    let r = f.root("D:\\资料");
+    let root = if cfg!(windows) {
+        r"D:\资料"
+    } else {
+        "/资料"
+    };
+    let r = f.root(root);
     let t = text_space();
     let one = f.file(r, "one.md", "document", 0);
     let s1 = f.segment(one, "text", &along(0.5), &t);
@@ -514,7 +519,7 @@ fn aggregates_by_file() {
     let hits = f.search(&index, &semantic(&q, &t, &Filter::default()));
     assert_eq!(file_names(&hits), ["one.md", "two.md"]);
     let h = &hits[0];
-    assert_eq!(h.path, "D:\\资料\\one.md");
+    assert_eq!(h.path, format!("{root}{}one.md", std::path::MAIN_SEPARATOR));
     assert_eq!(h.kind, "document");
     assert!(!h.name_hit && !h.offline && !h.cloud);
     assert!((h.cosine.unwrap() - 0.9).abs() < 1e-3);

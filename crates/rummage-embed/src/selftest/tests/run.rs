@@ -35,6 +35,7 @@ fn cached_three() -> CacheFile {
         text_ms: Some(ms / 10.0),
         audio_ms: Some(ms / 2.0),
         video_ms: Some(ms * 2.0),
+        reason_code: None,
         reason: Some(format!("{desc}上次的原因。")),
         ..CandidateReport::new(&cand(desc), &then(desc))
     };
@@ -137,7 +138,7 @@ fn only_keeps_others_and_replaces_target() {
     let path = tmp.path();
     let mut cache = cached_three();
     // 解除屏蔽后重测甲：它此前还有未通过记录（解除屏蔽不删），本次照记录判为未通过，不初始化
-    cache.record(now(A), Record::Failed, "余弦低于门槛。");
+    cache.record(now(A), Record::Failed, "余弦低于门槛。", None);
     cache.save(&path).unwrap();
     let before = cache.cached.clone().unwrap();
     let candidates = [Candidate::Cpu, cand(A), cand(B)];
@@ -177,7 +178,7 @@ fn only_missing_or_unsaved() {
     let tmp = TempCache::new("only-missing");
     let path = tmp.path();
     let mut cache = cached_three();
-    cache.record(now(A), Record::Failed, "余弦低于门槛。");
+    cache.record(now(A), Record::Failed, "余弦低于门槛。", None);
     cache.save(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
     // 要测的显卡不在系统中：报错，不改缓存
@@ -204,7 +205,7 @@ fn auto_reuses_and_skips() {
     let mut cache = cached_three();
     // 乙在旧驱动（0.9）时被屏蔽过：驱动已更新，自动检测仍跳过（重测须征得用户同意）
     let old_b = key_with(&cand(B), Some("0.9".to_string()));
-    cache.record(old_b.clone(), Record::Blacklisted, "设备丢失。");
+    cache.record(old_b.clone(), Record::Blacklisted, "设备丢失。", None);
     cache.save(&path).unwrap();
     let before = cache.cached.clone().unwrap();
     // 甲本次运行停用（拔出时记下的键，驱动版本未知；同一设备即算）；丙是新插上的
@@ -245,17 +246,19 @@ fn manual_retests_after_driver_change() {
     let path = tmp.path();
     let mut cache = cached_three();
     // 甲按现在的键（驱动未变）屏蔽：手动检测也不测，显示为已屏蔽、不另写原因
-    cache.record(now(A), Record::Blacklisted, "设备丢失。");
+    cache.record(now(A), Record::Blacklisted, "设备丢失。", None);
     // 乙只在旧驱动时屏蔽、丙在旧驱动时未通过：驱动已更新，手动检测重测
     cache.record(
         key_with(&cand(B), Some("0.9".to_string())),
         Record::Blacklisted,
         "设备丢失。",
+        None,
     );
     cache.record(
         key_with(&cand(C), Some("0.9".to_string())),
         Record::Failed,
         "余弦低于门槛。",
+        None,
     );
     cache.save(&path).unwrap();
     // 不测 CPU（会启动推理进程），只给显卡

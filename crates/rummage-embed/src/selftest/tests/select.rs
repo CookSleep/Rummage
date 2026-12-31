@@ -68,6 +68,7 @@ fn usable_gpu_from_cache() {
     assert!(unnamed.usable_gpu(gone, true, None, &[]).is_some());
     let black = vec![Blacklisted {
         key: keys[1].clone(),
+        reason_code: None,
         reason: "设备丢失".to_string(),
         kind: Record::Blacklisted,
     }];
@@ -127,8 +128,8 @@ fn usable_gpu_from_cache() {
     let gpu = CacheFile::load(&path)
         .usable_gpu(same, true, None, &[])
         .unwrap();
-    blacklist_gpu(&path, &gpu, "显卡设备丢失。").unwrap();
-    blacklist_gpu(&path, &gpu, "显卡设备丢失（第二次）。").unwrap();
+    blacklist_gpu(&path, &gpu, "显卡设备丢失。", "deviceLost").unwrap();
+    blacklist_gpu(&path, &gpu, "显卡设备丢失（第二次）。", "deviceLost").unwrap();
     let back = CacheFile::load(&path);
     assert!(back.usable_gpu(same, true, None, &[]).is_none());
     assert_eq!(back.blacklist.len(), 1);
@@ -231,7 +232,7 @@ fn next_fastest_when_disabled() {
     assert!(cache.usable_gpu(&here, true, None, &keys[1..2]).is_none());
     // 被屏蔽（含运行中算出 NaN 记为未通过）的同样跳过
     let (mut cache, keys) = three([900.0, 10.0, 50.0]);
-    cache.record(keys[1].clone(), Record::Failed, "算出无效结果。");
+    cache.record(keys[1].clone(), Record::Failed, "算出无效结果。", None);
     let got = cache.usable_gpu(&here, true, None, &[]).unwrap();
     assert_eq!(got.description, "B");
 }

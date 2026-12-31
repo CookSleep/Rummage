@@ -11,6 +11,6 @@ links = "tauri-plugin-rummage-android"
 # 版本同锁文件中 tauri-plugin-dialog 等带进来的
 tauri-plugin = { version = "=2.7.1", features = ["build"] }
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
 tauri = "=2.12.3"

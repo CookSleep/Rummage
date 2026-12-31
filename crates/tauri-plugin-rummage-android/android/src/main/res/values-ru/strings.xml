@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rummage_channel_indexing">Индексация</string>
+    <string name="rummage_channel_notices">Уведомления</string>
+    <string name="rummage_indexing">Индексация файлов</string>
+    <string name="rummage_progress">Обработано %1$d из %2$d</string>
+    <string name="rummage_paused">Индексация приостановлена</string>
+    <string name="rummage_screen_on">Индексация возобновится, когда экран погаснет</string>
+    <string name="rummage_hot">Индексация возобновится, когда телефон остынет</string>
+    <string name="rummage_quota">Android ограничивает фоновую работу шестью часами в сутки. Откройте Rummage, чтобы продолжить индексацию.</string>
+    <string name="rummage_charging">Зарядное устройство подключено</string>
+    <string name="rummage_open_to_resume">Откройте Rummage, чтобы возобновить индексацию</string>
+    <string name="rummage_install_no_confirmation">Система не предоставила окно подтверждения установки.</string>
+    <string name="rummage_install_confirmation_failed">Не удалось открыть окно подтверждения установки.</string>
+    <string name="rummage_unsupported_folder">Папка находится за пределами памяти телефона и SD-карты: %1$s</string>
+    <string name="rummage_write_failed">Не удалось записать данные в %1$s</string>
+    <string name="rummage_create_folder_failed">Не удалось создать папку %1$s</string>
+    <string name="rummage_open_failed">Не удалось открыть %1$s</string>
+</resources>

@@ -46,6 +46,7 @@ use rummage_core::pipeline::Config;
 use rummage_core::{BindError, Power};
 use rummage_embed::WorkerArgs;
 use rummage_embed::space::{MMPROJ, MODEL, MODEL_DIR};
+use rummage_proto::Language;
 
 /// 开发版或不在安装目录中运行（旁边没有 `llama\`），见模块说明
 fn in_repo(exe: &Path) -> bool {
@@ -102,10 +103,10 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> 
             continue;
         }
         if arg != "--data-dir" {
-            return Err(format!("无法识别的参数：{}。", arg.to_string_lossy()));
+            return Err(arg.to_string_lossy().into_owned());
         }
         let Some(path) = args.next() else {
-            return Err("--data-dir 后面缺少路径。".into());
+            return Err("--data-dir".into());
         };
         parsed.data_dir = Some(PathBuf::from(path));
     }
@@ -134,7 +135,7 @@ impl LogWriter for GatedFile {
 
 /// 与界面进程的 app.log 规则相同：警告和错误写入 `logs\core.log`，单文件约 5 MB，另外最多保留 2 个历史文件，
 /// 同时输出到 stderr；日志文件不能追加写入时只输出到 stderr
-fn init_log(data_dir: &Path) -> Option<LoggerHandle> {
+fn init_log(data_dir: &Path, lang: Language) -> Option<LoggerHandle> {
     let dir = data_dir.join("logs");
     let file = fs::create_dir_all(&dir)
         .and_then(|()| {
@@ -166,20 +167,36 @@ fn init_log(data_dir: &Path) -> Option<LoggerHandle> {
             .log_to_writer(Box::new(GatedFile(writer)))
             .duplicate_to_stderr(Duplicate::Warn),
         Err(err) => {
-            eprintln!("[log] 日志文件不可写，日志不会写入文件：{err}");
+            eprintln!(
+                "{}",
+                localized!(
+                    lang,
+                    "[log] 日志文件不可写，日志不会写入文件：{err}",
+                    "[log] Could not write to the log file: {err}",
+                    "[log] Не удалось записать журнал в файл: {err}"
+                )
+            );
             logger.log_to_stderr()
         }
     };
     match logger.start() {
         Ok(handle) => Some(handle),
         Err(err) => {
-            eprintln!("[log] 无法初始化日志：{err}");
+            eprintln!(
+                "{}",
+                localized!(
+                    lang,
+                    "[log] 无法初始化日志：{err}",
+                    "[log] Could not initialize logging: {err}",
+                    "[log] Не удалось запустить ведение журнала: {err}"
+                )
+            );
             None
         }
     }
 }
 
-async fn run(data_dir: &Path) -> ExitCode {
+async fn run(data_dir: &Path, lang: Language) -> ExitCode {
     rummage_core::models::install_crypto();
     // 后台核心不与前台程序争抢 CPU；推理子进程随之继承（见 windows.rs 模块说明）
     if let Err(err) = rummage_core::lower_priority() {
@@ -192,12 +209,19 @@ async fn run(data_dir: &Path) -> ExitCode {
     let listener = match listener {
         Ok(listener) => listener,
         Err(BindError::AlreadyRunning) => {
-            eprintln!("Rummage 后台服务已在运行。");
+            eprintln!(
+                "{}",
+                lang.text(
+                    "Rummage 后台服务已在运行。",
+                    "The Rummage background service is already running.",
+                    "Фоновая служба Rummage уже запущена."
+                )
+            );
             return ExitCode::from(rummage_core::EXIT_ALREADY_RUNNING);
         }
         Err(err @ BindError::Occupied) => {
             log::error!("{err}");
-            eprintln!("{err}");
+            eprintln!("{}", lang.text(&err.to_string(), "Another program is using the pipe name. The Rummage background service cannot start.", "Имя канала занято другой программой. Не удалось запустить фоновую службу Rummage."));
             return ExitCode::from(3);
         }
         Err(err) => {
@@ -299,7 +323,7 @@ async fn run(data_dir: &Path) -> ExitCode {
 }
 
 /// 请核心退出并等它结束；核心没有运行或连不上都算成功，只有核心收到请求后 10 秒内没有退出才失败
-async fn shutdown(data_dir: &Path) -> ExitCode {
+async fn shutdown(data_dir: &Path, lang: Language) -> ExitCode {
     let connected = match (
         rummage_core::pipe_name(data_dir),
         rummage_core::read_token(data_dir),
@@ -311,18 +335,33 @@ async fn shutdown(data_dir: &Path) -> ExitCode {
         Ok(client) => client,
         Err(ConnectError::NotRunning) => return ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("{err}");
+            eprintln!("{}", cli::connect_error(lang, err));
             return ExitCode::SUCCESS;
         }
     };
     match client::shutdown(client).await {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => {
-            eprintln!("Rummage 后台服务 10 秒内没有退出。");
+            eprintln!(
+                "{}",
+                lang.text(
+                    "Rummage 后台服务 10 秒内没有退出。",
+                    "The Rummage background service did not exit within 10 seconds.",
+                    "Фоновая служба Rummage не завершила работу за 10 секунд."
+                )
+            );
             ExitCode::FAILURE
         }
         Err(err) => {
-            eprintln!("无法让 Rummage 后台服务退出：{err}");
+            eprintln!(
+                "{}",
+                localized!(
+                    lang,
+                    "无法让 Rummage 后台服务退出：{err}",
+                    "Could not stop the Rummage background service: {err}",
+                    "Не удалось остановить фоновую службу Rummage: {err}"
+                )
+            );
             ExitCode::FAILURE
         }
     }
@@ -342,6 +381,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    let (mode, raw) = match cli::language::extract(raw) {
+        Ok(args) => args,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return cli::Outcome::Failed.into();
+        }
+    };
+    let lang = cli::language::resolve(mode.unwrap_or_default());
+    let mut raw = raw.into_iter().peekable();
     if let Some(cmd) = raw
         .peek()
         .and_then(|a| a.to_str())
@@ -358,20 +406,30 @@ fn main() -> ExitCode {
             raw.next();
             let raw: Vec<OsString> = raw.collect();
             if raw.iter().any(|a| a == "-h" || a == "--help") {
-                let _ = cli::emit(&cli::usage());
+                let _ = cli::emit(&cli::usage(lang));
                 return ExitCode::SUCCESS;
             }
-            let args = match cli::parse(&c, raw) {
+            let args = match cli::parse(lang, &c, raw) {
                 Ok(args) => args,
                 Err(msg) => {
-                    eprintln!("{msg}\n\n{}", cli::usage());
+                    eprintln!("{msg}\n\n{}", cli::usage(lang));
                     return cli::Outcome::Failed.into();
                 }
             };
             return match tokio::runtime::Runtime::new() {
-                Ok(runtime) => runtime.block_on(cli::run(args)).into(),
+                Ok(runtime) => runtime
+                    .block_on(cli::run(args, lang, mode.is_none()))
+                    .into(),
                 Err(err) => {
-                    eprintln!("无法启动异步运行时：{err}");
+                    eprintln!(
+                        "{}",
+                        localized!(
+                            lang,
+                            "无法启动异步运行时：{err}",
+                            "Could not start the async runtime: {err}",
+                            "Не удалось запустить среду асинхронного выполнения: {err}"
+                        )
+                    );
                     cli::Outcome::Failed.into()
                 }
             };
@@ -380,10 +438,10 @@ fn main() -> ExitCode {
             raw.next();
             let raw: Vec<OsString> = raw.collect();
             if raw.iter().any(|a| a == "-h" || a == "--help") {
-                let _ = cli::emit(&cli::usage());
+                let _ = cli::emit(&cli::usage(lang));
                 return ExitCode::SUCCESS;
             }
-            return match mcp::parse(raw) {
+            return match mcp::parse(lang, raw) {
                 Ok(dir) => mcp::run(dir),
                 Err(msg) => {
                     eprintln!("{msg}");
@@ -392,11 +450,11 @@ fn main() -> ExitCode {
             };
         }
         Some("-h" | "--help") => {
-            let _ = cli::emit(&cli::usage());
+            let _ = cli::emit(&cli::usage(lang));
             return ExitCode::SUCCESS;
         }
         None => {
-            eprintln!("{}", cli::usage());
+            eprintln!("{}", cli::usage(lang));
             return cli::Outcome::Failed.into();
         }
         _ => {}
@@ -404,8 +462,23 @@ fn main() -> ExitCode {
     // 打错子命令、参数不对与命令行一样以退出码 2 结束
     let args = match parse_args(raw) {
         Ok(args) => args,
-        Err(msg) => {
-            eprintln!("{msg}\n\n{}", cli::usage());
+        Err(flag) => {
+            let msg = if flag == "--data-dir" {
+                lang.text(
+                    "--data-dir 后面缺少路径。",
+                    "--data-dir requires a path.",
+                    "Укажите путь после --data-dir.",
+                )
+                .to_string()
+            } else {
+                localized!(
+                    lang,
+                    "无法识别的参数：{flag}。",
+                    "Unknown argument: {flag}.",
+                    "Неизвестный аргумент: {flag}."
+                )
+            };
+            eprintln!("{msg}\n\n{}", cli::usage(lang));
             return cli::Outcome::Failed.into();
         }
     };
@@ -415,30 +488,38 @@ fn main() -> ExitCode {
         (None, true) => match rummage_datadir::current() {
             Ok(dir) => dir,
             Err(err) => {
-                eprintln!("无法确定数据目录：{err}");
+                eprintln!("{}", cli::directory_error(lang, err));
                 return ExitCode::FAILURE;
             }
         },
         // 核心模式只由界面或命令行带 --data-dir 拉起
         (None, false) => {
-            eprintln!("{}", cli::usage());
+            eprintln!("{}", cli::usage(lang));
             return cli::Outcome::Failed.into();
         }
     };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("无法启动异步运行时：{err}");
+            eprintln!(
+                "{}",
+                localized!(
+                    lang,
+                    "无法启动异步运行时：{err}",
+                    "Could not start the async runtime: {err}",
+                    "Не удалось запустить среду асинхронного выполнения: {err}"
+                )
+            );
             return ExitCode::FAILURE;
         }
     };
     // --shutdown 只是客户端，不写核心的日志文件
     if args.shutdown {
-        return runtime.block_on(shutdown(&data_dir));
+        return runtime.block_on(shutdown(&data_dir, lang));
     }
     // 句柄要保留到退出，丢弃时日志停止写入
-    let _log = init_log(&data_dir);
-    runtime.block_on(run(&data_dir))
+    let _log = init_log(&data_dir, lang);
+    runtime.block_on(run(&data_dir, lang))
 }
 
 #[cfg(test)]

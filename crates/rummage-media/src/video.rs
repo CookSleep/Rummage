@@ -103,7 +103,11 @@ pub fn probe(ffmpeg_dir: &Path, path: &Path, timeout: Duration) -> Result<VideoI
 fn rate(v: &Value) -> Option<f64> {
     let (a, b) = v.as_str()?.split_once('/')?;
     let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
-    (a > 0.0 && b > 0.0).then(|| a / b)
+    if a > 0.0 && b > 0.0 {
+        Some(a / b)
+    } else {
+        None
+    }
 }
 
 /// 解析 `ffprobe -print_format json -show_format -show_streams` 的输出。封面图（`attached_pic`）不算视频画面

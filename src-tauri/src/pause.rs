@@ -7,7 +7,7 @@ use rummage_proto::{ApiError, Request};
 use serde::Deserialize;
 use tauri::{AppHandle, Runtime};
 
-use crate::search::error;
+use crate::core::error;
 #[cfg(desktop)]
 use crate::tray;
 use crate::{core, platform};
@@ -41,8 +41,13 @@ pub async fn pause<R: Runtime>(app: &AppHandle<R>, until: PauseFor) -> Result<()
             log::error!("无法计算明天 0 点的时间：{err}");
             error(
                 ApiError::INTERNAL,
-                "无法计算明天 0 点的时间，请改用其他暂停方式。",
+                crate::i18n::t(
+                    "无法计算明天 0 点的时间，请改用其他暂停方式。",
+                    "Could not determine the next midnight. Choose another pause option.",
+                    "Не удалось определить время ближайшей полуночи. Выберите другой вариант паузы.",
+                ),
             )
+            .with_reason("index.midnightUnavailable")
         })?),
         PauseFor::Manual => None,
     };

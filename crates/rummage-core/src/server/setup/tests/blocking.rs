@@ -18,7 +18,13 @@ fn block(dir: &Path, i: usize, driver: &str) {
     let cache = cfg(dir).selftest_cache;
     let mut r = embed_selftest::last_report(&cache).unwrap().candidates[i].clone();
     r.driver = Some(driver.to_string());
-    embed_selftest::blacklist_gpu(&cache, &r, &format!("驱动 {driver} 时设备丢失。")).unwrap();
+    embed_selftest::blacklist_gpu(
+        &cache,
+        &r,
+        &format!("驱动 {driver} 时设备丢失。"),
+        "deviceLost",
+    )
+    .unwrap();
 }
 
 /// 缓存文件中的屏蔽与未通过记录：（描述、驱动版本、种类）
@@ -232,9 +238,13 @@ fn unblock_affects_only_this_gpu() {
         failed: Some("gpu:GTX|".into()),
     };
     // 没有模型、检测没能开始：照样解除并说明原因，不登记检测已开始
-    let Ok(Reply::DoneWithWarning { message }) = unblock(&state, "gpu:GTX|") else {
+    let Ok(Reply::DoneWithWarning {
+        message, reason, ..
+    }) = unblock(&state, "gpu:GTX|")
+    else {
         panic!("没能当场重新检测时应说明原因");
     };
+    assert_eq!(reason.as_deref(), Some("device.modelRequired"));
     assert!(message.contains("请先下载或导入模型"), "{message}");
     assert!(!state.setup.started.load(Ordering::Relaxed));
     // GTX 的屏蔽记录不论驱动版本全部删除，未通过记录与 RTX 的记录不动
@@ -280,9 +290,13 @@ fn unblock_needs_full_retest_without_media() {
     write_cache(dir.path(), 1, "RTX", SAME);
     edit_cache(dir.path(), |j| j["cached"]["mmproj"] = false.into());
     block(dir.path(), 2, "1.0");
-    let Ok(Reply::DoneWithWarning { message }) = unblock(&state, "gpu:GTX|") else {
+    let Ok(Reply::DoneWithWarning {
+        message, reason, ..
+    }) = unblock(&state, "gpu:GTX|")
+    else {
         panic!("缓存不够用时应请用户整体重新检测");
     };
+    assert_eq!(reason.as_deref(), Some("device.retestAll"));
     assert!(message.contains("重新检测全部设备"), "{message}");
     assert!(!state.setup.started.load(Ordering::Relaxed));
     let st = setup(&state).selftest;
@@ -311,12 +325,18 @@ fn unblock_during_model_task() {
         done: 0,
         total: 0,
         speed: None,
+        reason: None,
+        args: Default::default(),
         message: None,
     });
     // 模型任务进行中：照样解除并清掉停用，不当场重测，说明原因；之后仍可自动检测
-    let Ok(Reply::DoneWithWarning { message }) = unblock(&state, "gpu:GTX|") else {
+    let Ok(Reply::DoneWithWarning {
+        message, reason, ..
+    }) = unblock(&state, "gpu:GTX|")
+    else {
         panic!("检测没能开始时应说明原因");
     };
+    assert_eq!(reason.as_deref(), Some("device.modelBusy"));
     assert!(message.contains("正在下载、导入或删除模型"), "{message}");
     assert!(!state.setup.started.load(Ordering::Relaxed));
     assert!(lock(&state.disabled).keys.is_empty());

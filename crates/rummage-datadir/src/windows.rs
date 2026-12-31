@@ -306,13 +306,21 @@ pub fn wait_previous(pid: Option<u32>, from: &Path, progress: &Progress) -> Resu
     if !wait_exit(previous.into_iter().collect(), progress)? {
         log::warn!("原来的 Rummage 30 秒内没有退出");
         return Err(Failure::new(
-            "原来的 Rummage 未能及时退出，请在任务管理器中确认它已关闭后再重新启动 Rummage。",
+            progress.lang.text(
+                "原来的 Rummage 未能及时退出，请在任务管理器中确认它已关闭后再重新启动 Rummage。",
+                "Rummage did not exit in time. Confirm it has closed in Task Manager before restarting it.",
+                "Rummage не успел завершить работу. Перед повторным запуском убедитесь в диспетчере задач, что приложение закрыто.",
+            ),
         ));
     }
     if !wait_exit(core_processes(), progress)? {
         log::warn!("rummage-core.exe 30 秒内没有退出");
         return Err(Failure::new(
-            "Rummage 仍在后台运行（可能由其他程序启动），请在任务管理器中结束“rummage-core”后再重新启动 Rummage。",
+            progress.lang.text(
+                "Rummage 仍在后台运行（可能由其他程序启动），请在任务管理器中结束“rummage-core”后再重新启动 Rummage。",
+                "Rummage is still running in the background. End \"rummage-core\" in Task Manager and restart Rummage.",
+                "Rummage всё ещё работает в фоновом режиме. Завершите процесс \"rummage-core\" в диспетчере задач и перезапустите Rummage.",
+            ),
         ));
     }
     let lockfile = from.join("webview").join("EBWebView").join("lockfile");
@@ -333,9 +341,11 @@ pub fn wait_previous(pid: Option<u32>, from: &Path, progress: &Progress) -> Resu
         }
     }
     log::warn!("WebView2 15 秒内没有释放原数据目录");
-    Err(Failure::new(
+    Err(Failure::new(progress.lang.text(
         "原数据目录仍被其他程序占用，请关闭所有 Rummage 窗口后再重新启动 Rummage。",
-    ))
+        "The original data folder is still in use. Close all Rummage windows and restart Rummage.",
+        "Исходная папка данных всё ещё используется. Закройте все окна Rummage и перезапустите приложение.",
+    )))
 }
 
 /// 迁移期间独占打开锁文件，关闭时自动删除；已被其他实例打开时为 None
@@ -358,12 +368,18 @@ pub fn lock(path: &Path) -> io::Result<Option<fs::File>> {
 
 const TITLE: &str = "Rummage";
 
-fn size(bytes: u64) -> String {
+fn size(lang: crate::Language, bytes: u64) -> String {
     let mb = bytes as f64 / 1024.0 / 1024.0;
-    if mb >= 1024.0 {
-        return format!("{:.2} GB", mb / 1024.0);
+    let (value, unit) = if mb >= 1024.0 {
+        (format!("{:.2}", mb / 1024.0), lang.text("GB", "GB", "ГБ"))
+    } else {
+        (format!("{mb:.1}"), lang.text("MB", "MB", "МБ"))
+    };
+    if matches!(lang, crate::Language::Ru) {
+        format!("{} {unit}", value.replace('.', ","))
+    } else {
+        format!("{value} {unit}")
     }
-    format!("{mb:.1} MB")
 }
 
 type TaskDialogIndirect =
@@ -439,10 +455,13 @@ unsafe extern "system" fn callback(
             let permille = (done.min(total) * 1000 / total) as usize;
             // SAFETY: 同上
             unsafe { SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_POS as u32, permille, 0) };
-            let text = format!(
+            let text = localized!(
+                progress.lang,
                 "已复制 {} / {}（{}%）",
-                size(done),
-                size(total),
+                "Copied {} / {} ({}%)",
+                "Скопировано {} из {} ({}%)",
+                size(progress.lang, done),
+                size(progress.lang, total),
                 permille / 10
             );
             set_content(hwnd, &text);
@@ -459,7 +478,7 @@ unsafe extern "system" fn callback(
                 .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed)
                 .is_ok()
             {
-                set_content(hwnd, "正在取消");
+                set_content(hwnd, progress.lang.text("正在取消", "Cancelling", "Отмена"));
             }
             return S_FALSE;
         }
@@ -474,9 +493,17 @@ pub fn show_progress(progress: &Progress) {
         return;
     };
     let title = wide(TITLE);
-    let heading = wide("正在更改数据目录");
-    let content = wide("正在准备");
-    let footer = wide("完成后自动打开。");
+    let heading = wide(
+        progress
+            .lang
+            .text("正在更改数据目录", "Moving data", "Перенос данных"),
+    );
+    let content = wide(progress.lang.text("正在准备", "Preparing", "Подготовка"));
+    let footer = wide(progress.lang.text(
+        "完成后自动打开。",
+        "Rummage will open when the move finishes.",
+        "Rummage откроется после завершения переноса.",
+    ));
     let config = TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
         dwFlags: TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER,

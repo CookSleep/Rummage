@@ -109,39 +109,6 @@ pub fn locate(locator_json: &str) -> Locator {
     }
 }
 
-fn unavailable_text(reason: Option<SemanticUnavailable>, image: bool) -> &'static str {
-    match (reason, image) {
-        (Some(SemanticUnavailable::Paused), true) => {
-            "Image search is unavailable until Rummage finishes its device check, model download or first-run setup."
-        }
-        (Some(SemanticUnavailable::Paused), false) => {
-            "Content search is paused (device check, model download or first-run setup in progress); only file-name and exact-word matches are shown."
-        }
-        (Some(SemanticUnavailable::NoModel), true) => {
-            "Image search needs the text model, which is not installed (download or import it in Rummage settings → Models)."
-        }
-        (Some(SemanticUnavailable::NoModel), false) => {
-            "Content search needs the text model, which is not installed (download or import it in Rummage settings → Models); only file-name and exact-word matches are shown."
-        }
-        (Some(SemanticUnavailable::ImagesOff), true) => {
-            "Image search is off: images are not indexed by content (Rummage settings → Folders → file types)."
-        }
-        (Some(SemanticUnavailable::NoMmproj), true) => {
-            "Image search needs the image/audio/video model, which is not installed (download or import it in Rummage settings → Models)."
-        }
-        (Some(SemanticUnavailable::QueryTooLong), true) => {
-            "The image search description is too long; shorten it and search again."
-        }
-        (Some(SemanticUnavailable::QueryTooLong), false) => {
-            "The query is too long for content search; shorten it and search again. Only file-name and exact-word matches are shown."
-        }
-        (_, true) => "Image search is unavailable; ask the user to restart Rummage.",
-        (_, false) => {
-            "Content search is unavailable; only file-name and exact-word matches are shown."
-        }
-    }
-}
-
 /// 结果头部的状态说明
 pub struct Notes {
     pub partial: bool,
@@ -153,7 +120,15 @@ pub struct Notes {
 pub fn search_text(p: &Page, n: &Notes) -> String {
     let mut out = String::new();
     if n.semantic_unavailable {
-        let _ = writeln!(out, "{}", unavailable_text(n.unavailable, n.image));
+        let _ = writeln!(
+            out,
+            "{}",
+            crate::cli::output::unavailable_text(
+                rummage_proto::Language::En,
+                n.unavailable,
+                n.image
+            )
+        );
     }
     let partial = if n.partial {
         " (index still building; results may be incomplete)"
@@ -195,7 +170,7 @@ pub fn search_text(p: &Page, n: &Notes) -> String {
         let _ = write!(out, "\n{head}\n   path: {}", h.path);
         let mut info = vec![
             format!("modified: {}", format_date(h.mtime)),
-            format!("size: {}", format_size(h.size)),
+            format!("size: {}", format_size(rummage_proto::Language::En, h.size)),
         ];
         if h.missing {
             info.push("its folder no longer exists".into());
@@ -257,7 +232,15 @@ pub fn search_text(p: &Page, n: &Notes) -> String {
 pub fn export_text(count: usize, path: &str, weak: usize, n: &Notes) -> String {
     let mut out = String::new();
     if n.semantic_unavailable {
-        let _ = writeln!(out, "{}", unavailable_text(n.unavailable, n.image));
+        let _ = writeln!(
+            out,
+            "{}",
+            crate::cli::output::unavailable_text(
+                rummage_proto::Language::En,
+                n.unavailable,
+                n.image
+            )
+        );
     }
     let partial = if n.partial {
         " (index still building; results may be incomplete)"
@@ -336,7 +319,7 @@ pub fn status_text(
         }
         IndexState::Error => format!(
             "content recognition error: {}",
-            crate::cli::plain(i.error.as_deref().unwrap_or("unknown"))
+            crate::cli::messages::index(i, rummage_proto::Language::En)
         ),
     };
     let _ = write!(out, "State: {state}");

@@ -18,8 +18,7 @@ use rummage_proto::{ApiError, Reply, Request};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::core;
-use crate::search::{error, unexpected};
+use crate::core::{self, error, unexpected};
 
 pub struct DataDir {
     /// 本次运行使用的数据目录；无法确定时为空
@@ -45,8 +44,13 @@ impl DataDir {
         self.dir.as_deref().ok_or_else(|| {
             error(
                 ApiError::UNAVAILABLE,
-                "数据目录不可用，请重新启动 Rummage。",
+                crate::i18n::t(
+                    "数据目录不可用，请重新启动 Rummage。",
+                    "The data folder is unavailable. Restart Rummage.",
+                    "Папка данных недоступна. Перезапустите Rummage.",
+                ),
             )
+            .with_reason("data.unavailable")
         })
     }
 }
@@ -92,6 +96,10 @@ pub struct StartupNotice {
 #[serde(rename_all = "camelCase")]
 pub struct DbStatus {
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_reason: Option<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    error_args: rummage_proto::ErrorArgs,
     rebuildable: bool,
 }
 
@@ -107,7 +115,15 @@ fn is_db_backup(name: &str) -> bool {
 
 fn blocking_error(err: impl std::fmt::Display) -> ApiError {
     log::error!("操作异常结束：{err}");
-    error(ApiError::INTERNAL, "操作未能完成，请重试。")
+    error(
+        ApiError::INTERNAL,
+        crate::i18n::t(
+            "操作未能完成，请重试。",
+            "Could not complete the operation. Try again.",
+            "Не удалось завершить операцию. Повторите попытку.",
+        ),
+    )
+    .with_reason("data.operationFailed")
 }
 
 #[tauri::command]
@@ -152,7 +168,15 @@ pub async fn open_data_dir(data: State<'_, DataDir>) -> Result<(), ApiError> {
         .map_err(blocking_error)?
         .map_err(|err| {
             log::warn!("无法打开数据目录：{err}");
-            error(ApiError::INTERNAL, "无法打开数据目录，请稍后再试。")
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::t(
+                    "无法打开数据目录，请稍后再试。",
+                    "Could not open the data folder. Try again later.",
+                    "Не удалось открыть папку данных. Повторите попытку позже.",
+                ),
+            )
+            .with_reason("data.openFailed")
         })
 }
 
@@ -176,7 +200,14 @@ pub async fn data_dir_pick<R: Runtime>(
     let from = app.state::<DataDir>().dir()?.to_path_buf();
     app.state::<DataDir>().picked.lock().expect(LOCK).take();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = crate::file_dialog(&app, "选择新的数据目录");
+    let mut dialog = crate::file_dialog(
+        &app,
+        crate::i18n::t(
+            "选择新的数据目录",
+            "Choose a new data folder",
+            "Выберите новую папку данных",
+        ),
+    );
     if let Some(parent) = from.parent() {
         dialog = dialog.set_directory(parent);
     }
@@ -190,13 +221,19 @@ pub async fn data_dir_pick<R: Runtime>(
         log::warn!("无法读取所选文件夹的路径：{err}");
         error(
             ApiError::BAD_REQUEST,
-            "无法读取所选文件夹的路径，请重新选择。",
+            crate::i18n::t(
+                "无法读取所选文件夹的路径，请重新选择。",
+                "Could not read the selected folder path. Choose the folder again.",
+                "Не удалось прочитать путь к выбранной папке. Выберите папку ещё раз.",
+            ),
         )
+        .with_reason("folder.invalidPath")
     })?;
     let indexed = indexed(&app).await;
     let (dir, target) = (from.clone(), to.clone());
     let checked = tauri::async_runtime::spawn_blocking(move || {
-        rummage_datadir::check(&target, &dir, &indexed).map(|()| rummage_datadir::dir_stats(&dir))
+        rummage_datadir::check(crate::i18n::data_language(), &target, &dir, &indexed)
+            .map(|()| rummage_datadir::dir_stats(&dir))
     })
     .await
     .map_err(blocking_error)?;
@@ -229,16 +266,36 @@ pub async fn data_dir_change<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErr
         .ok_or_else(|| {
             error(
                 ApiError::BAD_REQUEST,
-                "没有待确认的新数据目录，请重新选择。",
+                crate::i18n::t(
+                    "没有待确认的新数据目录，请重新选择。",
+                    "Choose a new data folder first.",
+                    "Сначала выберите новую папку данных.",
+                ),
             )
+            .with_reason("data.noSelection")
         })?;
     let indexed = indexed(&app).await;
     tauri::async_runtime::spawn_blocking(move || {
-        rummage_datadir::request_change(&to, &from, &indexed)
+        rummage_datadir::request_change(crate::i18n::data_language(),&to, &from, &indexed)
     })
     .await
     .map_err(blocking_error)?
-    .map_err(|err| error(ApiError::BAD_REQUEST, err.to_string()))?;
+    .map_err(|err| {
+        let msg = match err {
+            rummage_datadir::Error::Rejected(reason) => return error(ApiError::BAD_REQUEST, reason),
+            rummage_datadir::Error::Pending(_) => crate::i18n::t(
+                "无法开始更改数据目录，请确认 Rummage 的安装目录可以写入后重试。",
+                "Could not start moving data. Check write permissions on the installation folder and try again.",
+                "Не удалось начать перенос данных. Проверьте права на запись в папку установки и повторите попытку.",
+            ).to_string(),
+            rummage_datadir::Error::Base(_) => crate::i18n::t(
+                "无法确定程序所在目录。",
+                "Could not locate the installation folder.", "Не удалось найти папку установки.",
+            ).to_string(),
+            _ => err.to_string(),
+        };
+        error(ApiError::BAD_REQUEST, msg).with_reason("data.migrationFailed")
+    })?;
     core::stop(&app).await;
     app.request_restart();
     Ok(())
@@ -261,7 +318,17 @@ pub fn data_dir_notices(data: State<'_, DataDir>) -> Vec<StartupNotice> {
 
 async fn db_state<R: Runtime>(app: &AppHandle<R>) -> Result<DbStatus, ApiError> {
     match core::request(app, Request::DbStatus).await? {
-        Reply::DbStatus { error, rebuildable } => Ok(DbStatus { error, rebuildable }),
+        Reply::DbStatus {
+            error,
+            rebuildable,
+            error_reason,
+            error_args,
+        } => Ok(DbStatus {
+            error,
+            rebuildable,
+            error_reason,
+            error_args,
+        }),
         other => Err(unexpected(&other)),
     }
 }
@@ -278,8 +345,13 @@ pub async fn reset_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> 
     if status.error.is_none() || !status.rebuildable {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "索引数据库的问题无法通过清除解决，没有删除任何数据。",
-        ));
+            crate::i18n::t(
+                "索引数据库的问题无法通过清除解决，没有删除任何数据。",
+                "Clearing the index would not resolve this database issue. No data was deleted.",
+                "Очистка индекса не решит эту проблему с базой данных. Все данные сохранены.",
+            ),
+        )
+        .with_reason("database.cannotReset"));
     }
     let dir = app.state::<DataDir>().dir()?.to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
@@ -296,8 +368,13 @@ pub async fn reset_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> 
         log::error!("无法删除索引数据库：{err}");
         error(
             ApiError::UNAVAILABLE,
-            "无法删除索引数据库，它可能被其他程序占用，请关闭相关程序后重试。",
+            crate::i18n::t(
+                "无法删除索引数据库，它可能被其他程序占用，请关闭相关程序后重试。",
+                "Could not delete the index database. Close any apps using it and try again.",
+                "Не удалось удалить базу данных индекса. Закройте приложения, которые её используют, и повторите попытку.",
+            ),
         )
+        .with_reason("database.resetFailed")
     })?;
     log::warn!("用户清除了无法打开的索引数据库，重启核心进程后重建。");
     // 核心退出后由守护重新拉起，新核心打开的是新建的空库

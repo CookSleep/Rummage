@@ -46,6 +46,37 @@ pub struct JobRow {
     pub stage: String,
     pub attempts: i64,
     pub last_error: Option<String>,
+    pub reason_code: Option<String>,
+    pub reason_args: Option<String>,
+}
+
+impl JobRow {
+    /// 详情和失败列表共用这六列。仅完成的作业用累计的内嵌媒体失败数生成提示。
+    pub(crate) fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let mut job = Self {
+            stage: row.get(0)?,
+            attempts: row.get(1)?,
+            last_error: row.get(2)?,
+            reason_code: row.get(3)?,
+            reason_args: row.get(4)?,
+        };
+        let count: i64 = row.get(5)?;
+        if job.stage == "stored" && count > 0 {
+            job.last_error = Some(format!(
+                "文档中有 {count} 个图片或音视频无法识别，正文可以正常搜索。"
+            ));
+            job.reason_code = Some("partialMediaFailure".into());
+            job.reason_args = Some(serde_json::json!({"count":count}).to_string());
+        } else if job.reason_code.is_none() {
+            job.reason_code = match job.last_error.as_deref() {
+                Some(crate::ENCRYPTED) => Some("encrypted".into()),
+                Some(crate::jobs::INTERRUPTED) => Some("interrupted".into()),
+                Some(crate::jobs::CRASHED) => Some("crashed".into()),
+                _ => None,
+            };
+        }
+        Ok(job)
+    }
 }
 
 /// 一个文件的索引情况：作业（没有作业表示不做语义索引）、片段数，以及向量所在空间的预处理版本与后端
@@ -122,15 +153,9 @@ impl Db {
         let conn = &self.conn;
         let job = conn
             .query_row(
-                "SELECT stage, attempts, last_error FROM jobs WHERE file_id = ?1",
+                "SELECT stage, attempts, last_error, error_code, error_args, media_failed FROM jobs WHERE file_id = ?1",
                 [id],
-                |row| {
-                    Ok(JobRow {
-                        stage: row.get(0)?,
-                        attempts: row.get(1)?,
-                        last_error: row.get(2)?,
-                    })
-                },
+                JobRow::read,
             )
             .optional();
         let segments = conn.query_row(
@@ -293,6 +318,8 @@ mod tests {
                 stage: "failed".into(),
                 attempts: 3,
                 last_error: Some("坏了。".into()),
+                reason_code: None,
+                reason_args: None,
             })
         );
         let none = db.index_info(id + 100).unwrap();

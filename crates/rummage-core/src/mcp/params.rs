@@ -262,7 +262,7 @@ pub fn check_search(p: SearchParams) -> Result<Search, String> {
     let date = |v: String, name: &str| {
         given(v)
             .map(|d| {
-                parse_date(&d, name).map_err(|_| {
+                parse_date(rummage_proto::Language::En, &d, name).map_err(|_| {
                     format!(r#"{name} must be a date written as YYYY-MM-DD. Example: {{"{name}": "2026-01-05"}}"#)
                 })
             })

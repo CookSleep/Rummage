@@ -108,7 +108,7 @@ pub(super) fn embed_thumb(
         }
         (Loaded::Range(start, end), Some(ms)) => {
             let ffmpeg = config(state)?.ffmpeg.clone();
-            ensure_local(&f.path).map_err(|err| bad(&err.to_string()))?;
+            ensure_local(&f.path).map_err(super::super::file_error)?;
             let input = rummage_media::ffmpeg::subfile(&f.path, start, end);
             rummage_media::frame_at(&ffmpeg, &input, ms, FRAME_TIMEOUT)
                 .map_err(|err| fail(err.to_string()))?

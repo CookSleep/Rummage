@@ -54,7 +54,14 @@ fn folder_params() {
     }
     assert!(parsed::<RemoveFolderParams>(json!({})).is_err());
     assert!(absolute(r"照片").is_err() && absolute("").is_err());
-    assert!(absolute(r"D:\照片").is_ok());
+    assert!(
+        absolute(if cfg!(windows) {
+            r"D:\照片"
+        } else {
+            "/照片"
+        })
+        .is_ok()
+    );
 }
 
 #[test]
@@ -77,25 +84,25 @@ fn other_params() {
 
 #[test]
 fn values() {
-    let kind = |k| params::def(k).unwrap().kind;
+    let def = |k| params::def(k).unwrap();
     assert_eq!(
-        json_value(kind("chunk_tokens"), &json!(256)),
+        json_value(def("chunk_tokens"), &json!(256)),
         Some(ParamValue::Int(256))
     );
     assert_eq!(
-        json_value(kind("min_relevance"), &json!(1.5)),
+        json_value(def("min_relevance"), &json!(1.5)),
         Some(ParamValue::Float(1.5))
     );
     assert_eq!(
-        json_value(kind("save_history"), &json!("false")),
+        json_value(def("save_history"), &json!("false")),
         Some(ParamValue::Bool(false))
     );
     assert_eq!(
-        json_value(kind("video_preset"), &json!("找说话内容")),
+        json_value(def("video_preset"), &json!("找说话内容")),
         Some(ParamValue::Int(3))
     );
-    assert_eq!(json_value(kind("chunk_tokens"), &json!(null)), None);
-    assert_eq!(json_value(kind("chunk_tokens"), &json!([1])), None);
+    assert_eq!(json_value(def("chunk_tokens"), &json!(null)), None);
+    assert_eq!(json_value(def("chunk_tokens"), &json!([1])), None);
 }
 
 #[test]
@@ -178,6 +185,7 @@ No folders are indexed yet. Add one with add_folder."
 fn settings_output() {
     let values = params::defaults();
     let all = settings_text(&values, None);
+    assert!(all.is_ascii(), "{all}");
     assert!(
         all.starts_with("Search (applies immediately):\n  "),
         "{all}"
@@ -190,14 +198,16 @@ fn settings_output() {
     let one = settings_text(&values, params::def("image_tokens"));
     assert!(
         one.starts_with(
-            "image_tokens = 标准 (280 Token) | default 标准 (280 Token) | one of 最低 (70 Token), 较低 (140 Token), 标准 (280 Token), 较高 (560 Token), 最高 (1120 Token) | changing it rebuilds the image index
-    图片识别精度: "
+            "image_tokens = Standard (280 Token) | default Standard (280 Token) | one of Lowest (70 Token), Lower (140 Token), Standard (280 Token), Higher (560 Token), Highest (1120 Token) | changing it rebuilds the image index
+    Image detail: "
         ),
         "{one}"
     );
     let one = settings_text(&values, params::def("long_image_tokens"));
     assert!(
-        one.starts_with("long_image_tokens = 标准 (140 Token) | default 标准 (140 Token) |"),
+        one.starts_with(
+            "long_image_tokens = Standard (140 Token) | default Standard (140 Token) |"
+        ),
         "{one}"
     );
     let d = params::def("chunk_tokens").unwrap();
@@ -220,14 +230,38 @@ fn failed_output() {
         kind: "document".into(),
         reason: Some("文档已加密。".into()),
         failed_at: 0,
+        reason_code: Some("encrypted".into()),
+        reason_args: Default::default(),
         retryable: false,
     };
+    let legacy = FailedFile {
+        reason: Some("无法读取旧文件。".into()),
+        reason_code: None,
+        retryable: true,
+        ..file.clone()
+    };
+    assert!(failed_text(&[legacy], 1, 1).contains("无法读取旧文件。"));
+    let large = FailedFile {
+        reason: Some("文件过大。".into()),
+        reason_code: Some("fileTooLarge".into()),
+        reason_args: BTreeMap::from([(
+            "key".into(),
+            rummage_proto::ErrorArg::Str("max_doc_mb".into()),
+        )]),
+        retryable: true,
+        ..file.clone()
+    };
+    let text = failed_text(&[large], 1, 1);
+    assert!(
+        text.is_ascii() && text.contains("Maximum document size (MB)"),
+        "{text}"
+    );
     assert_eq!(failed_text(&[], 0, 0), "No files failed to index.");
     assert_eq!(
         failed_text(&[file], 3, 2),
         "3 files failed to index (2 can be retried):
   D:\\b.docx (encrypted document, cannot be retried)
-    reason: 文档已加密。
+    reason: The document is encrypted.
 Showing the 1 most recent."
     );
 }

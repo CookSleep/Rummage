@@ -14,8 +14,7 @@ use rummage_proto::{
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
-use crate::core;
-use crate::search::{error, unexpected};
+use crate::core::{self, error, unexpected};
 
 #[tauri::command]
 pub async fn setup_status<R: Runtime>(app: AppHandle<R>) -> Result<SetupStatus, ApiError> {
@@ -73,7 +72,15 @@ impl AddedRoot {
 #[tauri::command]
 pub async fn add_root<R: Runtime>(app: AppHandle<R>) -> Result<Option<AddedRoot>, ApiError> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    crate::file_dialog(&app, "选择要索引的文件夹").pick_folder(move |dir| {
+    crate::file_dialog(
+        &app,
+        crate::i18n::t(
+            "选择要索引的文件夹",
+            "Choose a folder to index",
+            "Выберите папку для индексации",
+        ),
+    )
+    .pick_folder(move |dir| {
         let _ = tx.send(dir);
     });
     let Some(dir) = rx.await.ok().flatten() else {
@@ -83,8 +90,13 @@ pub async fn add_root<R: Runtime>(app: AppHandle<R>) -> Result<Option<AddedRoot>
         log::warn!("无法读取所选文件夹的路径：{err}");
         error(
             ApiError::BAD_REQUEST,
-            "无法读取所选文件夹的路径，请重新选择。",
+            crate::i18n::t(
+                "无法读取所选文件夹的路径，请重新选择。",
+                "Could not read the selected folder path. Choose the folder again.",
+                "Не удалось прочитать путь к выбранной папке. Выберите папку ещё раз.",
+            ),
         )
+        .with_reason("folder.invalidPath")
     })?;
     let body = Request::AddRoot {
         path: path.to_string_lossy().into_owned(),
@@ -117,10 +129,10 @@ pub async fn set_param<R: Runtime>(
     app: AppHandle<R>,
     key: String,
     value: ParamValue,
-) -> Result<Option<String>, ApiError> {
+) -> Result<Option<Reply>, ApiError> {
     match core::request(&app, Request::SetParam { key, value }).await? {
         Reply::Done => Ok(None),
-        Reply::DoneWithWarning { message } => Ok(Some(message)),
+        warning @ Reply::DoneWithWarning { .. } => Ok(Some(warning)),
         other => Err(unexpected(&other)),
     }
 }
@@ -153,14 +165,28 @@ const COMMON_ROOTS: &[&str] = &["DCIM", "Pictures", "Download", "Documents"];
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn common_root(storage: &Path, name: &str) -> Result<PathBuf, ApiError> {
     if !COMMON_ROOTS.contains(&name) {
-        return Err(error(ApiError::BAD_REQUEST, "不支持添加这个文件夹。"));
+        return Err(error(
+            ApiError::BAD_REQUEST,
+            crate::i18n::t(
+                "不支持添加这个文件夹。",
+                "This folder cannot be added.",
+                "Эту папку нельзя добавить.",
+            ),
+        )
+        .with_reason("folder.unsupported"));
     }
     let path = storage.join(name);
     if !path.is_dir() {
         return Err(error(
             ApiError::BAD_REQUEST,
-            format!("手机存储中没有 {name} 文件夹。"),
-        ));
+            crate::i18n::localized!(
+                "手机存储中没有 {name} 文件夹。",
+                "The {name} folder was not found in internal storage.",
+                "Папка «{name}» не найдена во внутренней памяти."
+            ),
+        )
+        .with_reason("folder.missing")
+        .arg("name", rummage_proto::ErrorArg::Str(name.to_string())));
     }
     Ok(path)
 }
@@ -170,7 +196,18 @@ pub(crate) fn common_root(storage: &Path, name: &str) -> Result<PathBuf, ApiErro
 #[tauri::command]
 pub async fn import_models<R: Runtime>(app: AppHandle<R>) -> Result<bool, ApiError> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let dialog = crate::file_dialog(&app, "选择模型文件").add_filter("GGUF 模型", &["gguf"]);
+    let dialog = crate::file_dialog(
+        &app,
+        crate::i18n::t(
+            "选择模型文件",
+            "Choose model files",
+            "Выберите файлы модели",
+        ),
+    )
+    .add_filter(
+        crate::i18n::t("GGUF 模型", "GGUF models", "Модели GGUF"),
+        &["gguf"],
+    );
     dialog.pick_files(move |files| {
         let _ = tx.send(files);
     });
@@ -187,8 +224,13 @@ pub async fn import_models<R: Runtime>(app: AppHandle<R>) -> Result<bool, ApiErr
     if paths.is_empty() {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "无法读取所选文件的路径，请重新选择。",
-        ));
+            crate::i18n::t(
+                "无法读取所选文件的路径，请重新选择。",
+                "Could not read the selected file path. Choose the file again.",
+                "Не удалось прочитать путь к выбранному файлу. Выберите файл ещё раз.",
+            ),
+        )
+        .with_reason("file.invalidPath"));
     }
     core::done(&app, Request::ImportModels { paths })
         .await
@@ -264,11 +306,11 @@ pub async fn unblock_gpu<R: Runtime>(
     app: AppHandle<R>,
     device: String,
     failed: Option<bool>,
-) -> Result<Option<String>, ApiError> {
+) -> Result<Option<Reply>, ApiError> {
     let failed = failed.unwrap_or(false);
     match core::request(&app, Request::UnblockGpu { device, failed }).await? {
         Reply::Done => Ok(None),
-        Reply::DoneWithWarning { message } => Ok(Some(message)),
+        warning @ Reply::DoneWithWarning { .. } => Ok(Some(warning)),
         other => Err(unexpected(&other)),
     }
 }

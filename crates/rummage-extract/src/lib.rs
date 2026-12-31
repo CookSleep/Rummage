@@ -28,7 +28,7 @@ mod tests {
     #[test]
     fn title_strips_extension() {
         assert_eq!(
-            title_for(Path::new(r"D:\资料\年度报告.final.md")),
+            title_for(Path::new("D:/资料/年度报告.final.md")),
             "年度报告.final"
         );
         assert_eq!(title_for(Path::new("src/main.rs")), "main");

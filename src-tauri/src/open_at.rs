@@ -101,7 +101,7 @@ mod tests {
         let at = |exe: &str, to| strs(args(Path::new(exe), f, to));
         let ms = Target::Ms(3_723_500);
         assert_eq!(
-            at(r"C:\Program Files\VideoLAN\VLC\vlc.exe", ms).unwrap(),
+            at("C:/Program Files/VideoLAN/VLC/vlc.exe", ms).unwrap(),
             ["--start-time=3723.500", r"D:\视频\a b.mp4"]
         );
         assert_eq!(at("mpv.exe", ms).unwrap()[0], "--start=3723.500");

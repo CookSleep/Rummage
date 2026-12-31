@@ -5,7 +5,7 @@
 //!   `list_failed_files`、`retry_failed_files`（见 `manage`）。都标 `openWorldHint` 为假；只读的标 `readOnlyHint`，
 //!   其余的显式标 `destructiveHint`（只有 `remove_folder` 为真：移除索引，不删文件），重复调用没有额外效果的标 `idempotentHint`。
 //!   名称、描述与服务端 instructions 用英文（给模型与工具搜索看）。MCP 自己产生的错误（找不到数据目录、连接失败、超时、
-//!   回复无法识别、参数不对等）用英文；核心返回的错误保持中文整句原样转述。
+//!   回复无法识别、参数不对等）用英文；后台服务的错误按结构化原因输出英文。
 //!   来自后台服务、连接与超时的错误前面加 `Rummage: `。
 //! - 启动时不连接核心，`server/discover`、`tools/list` 立即返回；第一次调用工具时才确定数据目录并连接核心（未运行时
 //!   拉起，同命令行）。连接留着复用，请求时发现连接已断开（核心重启过）就重新连接再试一次；修改类请求已写出、等回复时断开的不重试。
@@ -32,7 +32,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use rummage_core::client::{self, Client, ConnectError};
-use rummage_proto::{Reply, Request};
+use rummage_proto::{Language, Reply, Request};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -103,12 +103,13 @@ fn unexpected() -> String {
     rummage("the reply from the Rummage background service was not recognized. Make sure rummage-core and Rummage are the same version.".into())
 }
 
-/// 连接失败的说明；握手被拒绝时是核心给的中文整句
+/// 连接失败的说明
 fn connect_error(err: ConnectError) -> String {
     match err {
         ConnectError::NotRunning => "the Rummage background service did not start. Ask the user to open Rummage.".into(),
         ConnectError::Untrusted => "could not confirm that the Rummage background service belongs to the current user, so the connection was refused.".into(),
-        ConnectError::Rejected(err) => crate::cli::plain(&err.message),
+        ConnectError::Rejected(err) if err.code == rummage_proto::ApiError::PROTOCOL_MISMATCH => "Rummage and its background service use different protocol versions. Quit and restart Rummage. If the problem persists, reinstall it.".into(),
+        ConnectError::Rejected(err) => crate::cli::messages::api(&err, Language::En),
         ConnectError::Io(err) => {
             log::warn!("无法连接后台服务：{err}");
             "could not connect to the Rummage background service. Try again in a moment.".into()
@@ -134,7 +135,7 @@ impl Server {
             let l = match &mut *link {
                 Some(l) => l,
                 slot => {
-                    let dir = data_dir(self.dir.clone()).map_err(|err| {
+                    let dir = data_dir(Language::En, self.dir.clone()).map_err(|err| {
                         log::warn!("{err}");
                         rummage(match &self.dir {
                             Some(dir) => format!("{} is not a Rummage data directory. Check --data-dir in the MCP server configuration.", dir.display()),
@@ -165,8 +166,10 @@ impl Server {
             };
             match tokio::time::timeout(REQUEST_TIMEOUT, sent).await {
                 Ok(Ok(Ok(reply))) => return Ok(reply),
-                // 核心给的中文整句原样返回，只把界面中的位置改为命令行的写法（`cli::plain`）
-                Ok(Ok(Err(err))) => return Err(rummage(crate::cli::plain(&err.message))),
+
+                Ok(Ok(Err(err))) => {
+                    return Err(rummage(crate::cli::messages::api(&err, Language::En)));
+                }
                 Ok(Err((written, err))) => {
                     log::warn!("MCP 与后台服务的连接中断：{err}");
                     *link = None;
@@ -274,7 +277,7 @@ impl Server {
                 "{path} already exists. Choose a new file name; Rummage never overwrites files."
             ),
             ExportError::Format => "path must end in .csv, .json or .txt.".into(),
-            ExportError::Io(err) => format!("could not write {path}: {err}"),
+            ExportError::Io(err) => format!("could not write {path} ({:?}).", err.kind()),
         })?;
         Ok(format::export_text(count, &path, weak, &notes))
     }
@@ -326,12 +329,9 @@ impl Server {
             Some(l) => l.client.welcome.core_version.clone(),
             None => env!("CARGO_PKG_VERSION").to_string(),
         };
-        Ok(format::status_text(
-            &version,
-            setup.onboarded,
-            &index,
-            &roots,
-        ))
+        let mut text = format::status_text(&version, setup.onboarded, &index, &roots);
+        crate::cli::messages::device_notes(&mut text, &setup.selftest, Language::En);
+        Ok(text)
     }
 }
 
@@ -340,7 +340,7 @@ impl Server {
     #[tool(
         name = "search_files",
         title = "Search files",
-        description = "Find the user's local files by what they contain: documents (PDF, Office, Markdown, text), images and screenshots, audio and video. Also matches file names and exact words in document text. Describe the content in any language, e.g. \"hotel receipt from Kyoto\" or \"猫趴在键盘上的照片\"; set image_path to find similar images. Each result has the path, type, modified date, match percentage and where it matched (page, time range); document results add a snippet and a hit_id for get_hit_context. Several narrow searches with filters work better than one broad one. To work with many results, e.g. to sort or move files, use save_search_results.",
+        description = "Find the user's local files by what they contain: documents (PDF, Office, Markdown, text), images and screenshots, audio and video. Also matches file names and exact words in document text. Describe the content in any language, e.g. \"hotel receipt from Kyoto\" or \"a cat lying on a keyboard\"; set image_path to find similar images. Each result has the path, type, modified date, match percentage and where it matched (page, time range); document results add a snippet and a hit_id for get_hit_context. Several narrow searches with filters work better than one broad one. To work with many results, e.g. to sort or move files, use save_search_results.",
         annotations(title = "Search files", read_only_hint = true, open_world_hint = false)
     )]
     async fn search_files(&self, Parameters(p): Parameters<SearchParams>) -> CallToolResult {
@@ -459,7 +459,7 @@ impl Server {
     #[tool(
         name = "get_settings",
         title = "Get settings",
-        description = "List Rummage's settings: key, current value, default, allowed range or options, whether changing it rebuilds part of the index, and a short explanation in Chinese.",
+        description = "List Rummage's settings: key, current value, default, allowed range or options, whether changing it rebuilds part of the index, and a short explanation.",
         annotations(title = "Get settings", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_settings(&self, Parameters(p): Parameters<GetSettingsParams>) -> CallToolResult {
@@ -552,14 +552,27 @@ impl Server {
 impl ServerHandler for Server {}
 
 /// `mcp` 之后的参数：只认 `--data-dir <目录>`（`-h` / `--help` 由 main 先处理）
-pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
+pub fn parse(
+    lang: Language,
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<Option<PathBuf>, String> {
     let mut args = args.into_iter();
     let mut dir = None;
     while let Some(arg) = args.next() {
         if arg != "--data-dir" {
-            return Err(format!("无法识别的参数：{}。", arg.to_string_lossy()));
+            return Err(localized!(
+                lang,
+                "无法识别的参数：{}。",
+                "Unknown argument: {}.",
+                "Неизвестный аргумент: {}.",
+                arg.to_string_lossy()
+            ));
         }
-        let path = args.next().ok_or("--data-dir 后面缺少路径。")?;
+        let path = args.next().ok_or(lang.text(
+            "--data-dir 后面缺少路径。",
+            "--data-dir requires a path.",
+            "Укажите путь после --data-dir.",
+        ))?;
         dir = Some(PathBuf::from(path));
     }
     Ok(dir)
@@ -574,7 +587,7 @@ pub fn run(dir: Option<PathBuf>) -> ExitCode {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("无法启动异步运行时：{err}");
+            eprintln!("Could not start the async runtime: {err}");
             return ExitCode::FAILURE;
         }
     };

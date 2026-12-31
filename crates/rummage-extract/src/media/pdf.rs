@@ -76,7 +76,11 @@ pub(super) fn candidates(doc: &PdfDocument) -> Result<Vec<Cand>, MediaError> {
                 continue;
             };
             let (w, hh) = (f64::from(h.bbox.width), f64::from(h.bbox.height));
-            let display = (pw > 0.0 && ph > 0.0).then(|| (w / pw, hh / ph));
+            let display = if pw > 0.0 && ph > 0.0 {
+                Some((w / pw, hh / ph))
+            } else {
+                None
+            };
             out.push(Cand {
                 kind: MediaKind::Image,
                 at: At::Pdf {

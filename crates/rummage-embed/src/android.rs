@@ -18,7 +18,7 @@
 //!   预加载分发库目录中的 Stub（`preload_npu`），之后按文件名加载时复用已加载的库。
 //! - 运行库在进程中只加载一次（`Runtime::load_once`）：llama.cpp 只在电脑上用，这里保留以便编译。
 //! - 自检用的驱动版本、驱动事件与显卡列表都为空。
-//! - `cpu_name`：读系统属性 `ro.soc.manufacturer` 与 `ro.soc.model`，厂商代号换成中文名。
+//! - `cpu_name`：读系统属性 `ro.soc.manufacturer` 与 `ro.soc.model`，厂商名称统一使用英文品牌名。
 
 use std::ffi::{CStr, CString, OsString};
 use std::fs::{self, File};
@@ -477,16 +477,16 @@ pub fn soc_model() -> String {
     system_property(c"ro.soc.model")
 }
 
-/// SoC 厂商与型号，如“高通 SM8550”；型号读不到时为空。
+/// SoC 厂商与型号，如“Qualcomm SM8550”；型号读不到时为空。
 pub fn cpu_name() -> Option<String> {
     let model = soc_model();
     if model.is_empty() {
         return None;
     }
     let vendor = match system_property(c"ro.soc.manufacturer").as_str() {
-        "QTI" | "Qualcomm" => "高通".to_string(),
-        "MediaTek" | "Mediatek" => "联发科".to_string(),
-        "Samsung" => "三星".to_string(),
+        "QTI" | "Qualcomm" => "Qualcomm".to_string(),
+        "MediaTek" | "Mediatek" => "MediaTek".to_string(),
+        "Samsung" => "Samsung".to_string(),
         v => v.to_string(),
     };
     if vendor.is_empty() {

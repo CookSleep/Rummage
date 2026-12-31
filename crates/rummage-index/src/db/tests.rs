@@ -605,3 +605,81 @@ fn f16_round_trip() {
     }
     assert_eq!(blob_to_vec(&[1, 2, 3]), None);
 }
+
+#[test]
+fn migrate_failure_columns_preserves_index_and_legacy_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open_with(dir.path(), &MIGRATIONS[..2]).unwrap();
+    db.conn.execute_batch("
+    INSERT INTO roots(id,path,settings_json,settings_version,added_at) VALUES(1,'docs','{}',1,0);
+    INSERT INTO files(id,root_id,rel_path,name,ext,kind,size,mtime,status,updated_at)
+      VALUES (1,1,'a.pdf','a.pdf','pdf','document',1,1,'pending',0),
+             (2,1,'b.pdf','b.pdf','pdf','document',1,1,'pending',0),
+             (3,1,'c.pdf','c.pdf','pdf','document',1,1,'stored',0);
+    INSERT INTO segments VALUES(1,3,'text','{}','sample',0);
+    INSERT INTO spaces VALUES('space','family','sha',NULL,'runtime','cpu','precision','prefix','version',0);
+    INSERT INTO vectors VALUES(1,'space',1,x'003C','version',x'AB');
+    INSERT INTO blacklist VALUES(x'AB','旧原因',3,0);
+    INSERT INTO jobs(file_id,stage,priority,updated_at,media_failed) VALUES(1,'failed',1,0,0),(2,'embedding',1,0,0),(3,'stored',1,0,2);
+    ").unwrap();
+    db.conn
+        .execute(
+            "UPDATE jobs SET last_error=?1 WHERE file_id=1",
+            [crate::ENCRYPTED],
+        )
+        .unwrap();
+    db.conn
+        .execute(
+            "UPDATE jobs SET last_error=?1 WHERE file_id=2",
+            [crate::jobs::INTERRUPTED],
+        )
+        .unwrap();
+    drop(db);
+    let db = Db::open(dir.path()).unwrap();
+    assert_eq!(user_version(&db), MIGRATIONS.len() as i64);
+    assert!(db.conn.query_row(
+        "SELECT reason_code IS NULL AND reason_args IS NULL AND reason='旧原因' FROM blacklist",
+        [],
+        |r| r.get::<_, bool>(0),
+    ).unwrap());
+    assert_eq!(db.recover_jobs(|_| false).unwrap(), (1, false));
+    let job = db.index_info(2).unwrap().job.unwrap();
+    assert_eq!(job.attempts, 1);
+    assert_eq!(job.reason_code.as_deref(), Some("interrupted"));
+    db.conn
+        .execute(
+            "UPDATE jobs SET stage='embedding',last_error=NULL WHERE file_id=2",
+            [],
+        )
+        .unwrap();
+    db.recover_jobs(|_| false).unwrap();
+    assert_eq!(db.index_info(2).unwrap().job.unwrap().attempts, 2);
+    let page = db.failed_files(None, 5).unwrap();
+    assert_eq!((page.total, page.retryable), (2, 1));
+    let media = page.files.iter().find(|f| f.file_id == 3).unwrap();
+    assert_eq!(media.reason_code.as_deref(), Some("partialMediaFailure"));
+    assert_eq!(media.reason_args.as_deref(), Some(r#"{"count":2}"#));
+    assert_eq!(
+        db.index_info(3).unwrap().job.unwrap().reason_args,
+        media.reason_args
+    );
+    assert_eq!(db.retry_failed(None).unwrap(), 1);
+    db.conn
+        .execute(
+            "UPDATE jobs SET error_code='encrypted',last_error='fallback' WHERE file_id=1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(db.failed_files(None, 5).unwrap().retryable, 0);
+    assert_eq!(db.retry_failed(Some(1)).unwrap(), 0);
+    assert!(
+        db.conn
+            .query_row(
+                "SELECT vec=x'003C' AND coarse=x'AB' AND text='sample'
+         FROM vectors JOIN segments ON segments.id=vectors.segment_id",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+    );
+}

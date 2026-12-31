@@ -33,6 +33,21 @@ fn whole_drive_roots() {
 
 #[test]
 fn handshake_round_trip() {
+    assert_eq!(PROTOCOL_VERSION, 3);
+    let old: ApiError = decode(r#"{"code":"protocol_mismatch","message":"old"}"#).unwrap();
+    assert!(old.reason.is_none() && old.args.is_empty());
+    let err = ApiError::protocol_mismatch()
+        .arg("n", ErrorArg::Int(3))
+        .arg("ok", ErrorArg::Bool(true))
+        .arg("key", ErrorArg::Str("k".into()))
+        .arg("value", ErrorArg::Float(1.25));
+    let raw = serde_json::to_value(&err).unwrap();
+    assert_eq!(raw["reason"], "core.protocolMismatch");
+    assert_eq!(
+        raw["args"],
+        serde_json::json!({"n":3,"ok":true,"key":"k","value":1.25})
+    );
+    round_trip(err);
     round_trip(Hello {
         protocol: PROTOCOL_VERSION,
         token: "abc\n123".into(),
@@ -42,6 +57,8 @@ fn handshake_round_trip() {
         core_version: "0.1.0".into(),
     }));
     round_trip::<Result<Welcome, ApiError>>(Err(ApiError {
+        reason: None,
+        args: Default::default(),
         code: ApiError::UNAUTHORIZED.into(),
         message: "连接令牌不正确。".into(),
     }));
@@ -217,11 +234,16 @@ fn request_round_trip() {
 
 #[test]
 fn response_and_event_round_trip() {
+    let old = r#"{"type":"DoneWithWarning","message":"已保存。"}"#;
+    let warning = decode::<Reply>(old).unwrap();
+    assert_eq!(encode(&warning), old);
     for result in [
         Ok(Reply::Pong),
         Ok(Reply::Done),
         Ok(Reply::DoneWithWarning {
             message: "设置已保存。".into(),
+            reason: Some("param.rebuildFailed".into()),
+            args: ErrorArgs::new(),
         }),
         Ok(Reply::Params {
             values: params::defaults(),
@@ -239,6 +261,8 @@ fn response_and_event_round_trip() {
             }],
         }),
         Err(ApiError {
+            reason: None,
+            args: Default::default(),
             code: ApiError::BAD_REQUEST.into(),
             message: "没有名为“x”的参数。".into(),
         }),
@@ -301,6 +325,8 @@ fn response_and_event_round_trip() {
             job: Some(JobInfo {
                 stage: "failed".into(),
                 attempts: 3,
+                reason_code: None,
+                reason_args: Default::default(),
                 last_error: Some("坏了。".into()),
             }),
             segments: 2,
@@ -321,6 +347,8 @@ fn response_and_event_round_trip() {
                 kind: "document".into(),
                 reason: Some("无法提取正文，文件可能已损坏或格式不受支持。".into()),
                 failed_at: 1_760_000_000_000,
+                reason_code: None,
+                reason_args: Default::default(),
                 retryable: true,
             }],
             total: 7,
@@ -350,10 +378,14 @@ fn response_and_event_round_trip() {
             notices: Vec::new(),
         }),
         Ok(Reply::DbStatus {
+            error_reason: None,
+            error_args: Default::default(),
             error: None,
             rebuildable: false,
         }),
         Ok(Reply::DbStatus {
+            error_reason: None,
+            error_args: Default::default(),
             error: Some("索引数据库已损坏。".into()),
             rebuildable: true,
         }),
@@ -406,6 +438,8 @@ fn response_and_event_round_trip() {
         )]),
         backend: Some("CPU".into()),
         error: None,
+        error_reason: None,
+        error_args: Default::default(),
         eta_s: None,
         rebuild: None,
         round: Some(RoundStatus { done: 1, total: 2 }),
@@ -443,6 +477,8 @@ fn response_and_event_round_trip() {
     assert!(line.contains("\"etaS\":null"));
     assert!(line.contains(r#""round":{"done":1,"total":2}"#), "{line}");
     let line = encode(&Event::IndexProgress(IndexStatus {
+        error_reason: None,
+        error_args: Default::default(),
         eta_s: Some(125),
         ..status.clone()
     }));
@@ -463,6 +499,8 @@ fn response_and_event_round_trip() {
     assert_eq!(
         decode::<Event>(&line).unwrap(),
         Event::IndexProgress(IndexStatus {
+            error_reason: None,
+            error_args: Default::default(),
             eta_s: Some(125),
             ..status.clone()
         })

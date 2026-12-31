@@ -24,7 +24,11 @@ pub struct ZipWriter {
 }
 
 fn too_large() -> io::Error {
-    io::Error::other("诊断包超过 4 GB")
+    io::Error::other(crate::i18n::t(
+        "诊断包超过 4 GB",
+        "The diagnostics archive exceeds 4 GB.",
+        "Размер архива диагностических данных превышает 4 ГБ.",
+    ))
 }
 
 /// 本地时间 `[年, 月, 日, 时, 分, 秒]` 转为 MS-DOS 格式的（时间, 日期）

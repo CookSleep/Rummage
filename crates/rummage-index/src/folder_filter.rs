@@ -189,14 +189,14 @@ mod tests {
         assert_eq!(find(r"D:\照片"), Some((1, String::new())));
         assert_eq!(find(r"d:/照片/"), Some((1, String::new())));
         assert_eq!(
-            find(r"d:\照片\Trip\2024\"),
+            find(&format!(r"d:\照片{sep}Trip{sep}2024{sep}")),
             Some((1, format!("Trip{sep}2024")))
         );
         assert_eq!(find(r"D:\照片2"), None);
         assert_eq!(find(r"D:\照"), None);
         assert_eq!(find(r"C:\照片"), None);
-        assert_eq!(find(r"E:\"), Some((2, String::new())));
-        assert_eq!(find(r"e:\Music"), Some((2, "Music".into())));
+        assert_eq!(find(&format!("E:{sep}")), Some((2, String::new())));
+        assert_eq!(find(&format!("e:{sep}Music")), Some((2, "Music".into())));
         assert_eq!(
             find("/storage/emulated/0/DCIM/Camera"),
             Some((3, "Camera".into()))

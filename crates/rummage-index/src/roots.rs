@@ -31,6 +31,8 @@ pub enum RootError {
     InDataDir,
     #[error("该文件夹已包含在已添加的 \"{0}\" 中。")]
     Inside(String),
+    #[error("已添加过该文件夹 \"{0}\"。")]
+    Duplicate(String),
     #[error("该文件夹包含已添加的 \"{0}\"，请先移除它。")]
     Contains(String),
     #[error("找不到该文件夹，它可能已被移除。")]
@@ -132,6 +134,9 @@ impl Db {
         }
         for root in self.list_roots()? {
             let old = folded(&root.path);
+            if new == old {
+                return Err(RootError::Duplicate(root.path));
+            }
             if new.starts_with(&old) {
                 return Err(RootError::Inside(root.path));
             }
@@ -518,9 +523,8 @@ mod tests {
     #[test]
     fn excludes_saved_and_listed() {
         let data = tempfile::tempdir().unwrap();
-        let docs = tempfile::tempdir().unwrap();
         let db = Db::open(data.path()).unwrap();
-        let id = add(&db, docs.path()).unwrap();
+        let id = db.add_root(r"D:\Docs\资料").unwrap();
         assert!(db.list_roots().unwrap()[0].excludes.is_empty());
         // 其他键保留
         db.conn
@@ -648,10 +652,10 @@ mod tests {
             err.to_string().starts_with("该文件夹已包含在已添加的 \""),
             "{err}"
         );
-        // 同一个文件夹换种写法也算包含
+        // 同一个文件夹换种写法也算重复
         let upper = PathBuf::from(inner.to_string_lossy().to_uppercase());
         if upper.exists() {
-            assert!(matches!(add(&db, &upper), Err(RootError::Inside(_))));
+            assert!(matches!(add(&db, &upper), Err(RootError::Duplicate(_))));
         }
         // 名称前缀相同但不是上下级的文件夹可以添加
         let sibling = top.path().join("子目录2");

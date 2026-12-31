@@ -15,6 +15,9 @@ class InstallStatusTest {
 
   @Test
   fun names() {
+    assertEquals("STATUS_PENDING_USER_ACTION", InstallStatus.name(-1))
+    assertEquals("STATUS_SUCCESS", InstallStatus.name(0))
+    assertEquals("STATUS_FAILURE_ABORTED", InstallStatus.name(3))
     assertEquals("STATUS_FAILURE_CONFLICT", InstallStatus.name(5))
     assertEquals("STATUS_FAILURE_INCOMPATIBLE", InstallStatus.name(7))
     assertEquals("STATUS_99", InstallStatus.name(99))

@@ -68,8 +68,8 @@ fn report_gpu() {
         (g.description.as_str(), g.pci_id.as_deref()),
         ("NVIDIA GeForce RTX 4080 SUPER", Some("0000:06:00.0"))
     );
-    r.fail("一".to_string());
-    r.fail("二".to_string());
+    r.fail("incorrectResult", "一".to_string());
+    r.fail("incorrectResult", "二".to_string());
     assert_eq!(r.status, Status::Failed);
     assert_eq!(r.reason.as_deref(), Some("一\n二"));
 }

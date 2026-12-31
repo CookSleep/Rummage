@@ -259,6 +259,8 @@ pub struct CandidateReport {
     pub status: Status,
     /// 未通过或被跳过的原因，中文整句，多条用换行分隔。
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
     /// 逐条余弦（GPU 为第一遍）。
     pub samples: Vec<SampleResult>,
     pub init_ms: Option<f64>,
@@ -298,6 +300,7 @@ impl CandidateReport {
             driver,
             status: Status::Failed,
             reason: None,
+            reason_code: None,
             samples: Vec::new(),
             init_ms: None,
             text_ms: None,
@@ -332,14 +335,18 @@ impl CandidateReport {
         };
         log::warn!("{} 检测失败：{context}{err}", self.name);
         // 设备检测的原因按设备说，不用针对文件的整句
-        self.fail(if oom {
-            "显存或内存不足（可能被其他程序占用），本次不使用这个设备。".to_string()
-        } else {
-            err.user_message()
-        });
+        self.fail(
+            err.reason_code(),
+            if oom {
+                "显存或内存不足（可能被其他程序占用），本次不使用这个设备。".to_string()
+            } else {
+                err.user_message()
+            },
+        );
     }
 
-    fn fail(&mut self, reason: String) {
+    fn fail(&mut self, code: &str, reason: String) {
+        self.reason_code = Some(code.into());
         self.status = Status::Failed;
         self.reason = Some(match self.reason.take() {
             Some(prev) => format!("{prev}\n{reason}"),
@@ -579,7 +586,7 @@ pub fn run(
         Ok(())
     };
     // 本次新写的屏蔽与未通过记录，保存前合并进重新读取的文件
-    let mut records: Vec<(DeviceKey, Record, String)> = Vec::new();
+    let mut records = Vec::new();
     let mut test_one = |i: usize, r: &mut CandidateReport| {
         if cancelled() {
             return;
@@ -625,6 +632,7 @@ pub fn run(
             },
             _ if event_log.is_err() => {
                 r.status = Status::Skipped;
+                r.reason_code = Some("eventLogUnavailable".into());
                 r.reason = Some(NO_EVENT_LOG_REASON.to_string());
                 return;
             }
@@ -635,6 +643,7 @@ pub fn run(
             (Candidate::Gpu(g), _) => {
                 let Some(runtime) = &opts.vulkan_runtime else {
                     return r.fail(
+                        "runtimeMissing",
                         "缺少显卡计算所需的组件，未检测这块显卡。请重新安装 Rummage。".to_string(),
                     );
                 };
@@ -662,7 +671,12 @@ pub fn run(
         if cancelled() {
             if r.stuck || r.device_lost {
                 let reason = r.reason.clone().unwrap_or_default();
-                records.push((keys[i].clone(), Record::Blacklisted, reason));
+                records.push((
+                    keys[i].clone(),
+                    Record::Blacklisted,
+                    reason,
+                    r.reason_code.clone(),
+                ));
             }
             return;
         }
@@ -670,8 +684,18 @@ pub fn run(
         let reason = r.reason.clone().unwrap_or_default();
         match verdict(r, events) {
             Verdict::Passed => {}
-            Verdict::Blacklist => records.push((keys[i].clone(), Record::Blacklisted, reason)),
-            Verdict::Failed => records.push((keys[i].clone(), Record::Failed, reason)),
+            Verdict::Blacklist => records.push((
+                keys[i].clone(),
+                Record::Blacklisted,
+                reason,
+                r.reason_code.clone(),
+            )),
+            Verdict::Failed => records.push((
+                keys[i].clone(),
+                Record::Failed,
+                reason,
+                r.reason_code.clone(),
+            )),
             Verdict::Transient => r.transient = true,
         }
     };
@@ -688,8 +712,8 @@ pub fn run(
         if !records.is_empty() {
             let _guard = cache_lock();
             let mut cache = CacheFile::load(&opts.cache_file);
-            for (key, kind, reason) in records {
-                cache.record(key, kind, &reason);
+            for (key, kind, reason, code) in records {
+                cache.record(key, kind, &reason, code);
             }
             if let Err(err) = cache.save(&opts.cache_file) {
                 log::warn!("无法写入自检记录 {}：{err}", opts.cache_file.display());
@@ -745,6 +769,7 @@ fn skip_gpu(
     // 同一设备即算，不看驱动版本（拔出时查不到驱动，见 `cache` 模块说明）
     if disabled.iter().any(|d| d.same_device(key)) {
         r.status = Status::Skipped;
+        r.reason_code = Some("disabledForSession".into());
         r.reason = Some(SESSION_DISABLED_REASON.to_string());
         return true;
     }
@@ -757,6 +782,11 @@ fn skip_gpu(
     };
     log::info!("{} 此前有屏蔽或未通过记录：{}", r.name, b.reason);
     // 已屏蔽的不另写原因：界面上只列在“已屏蔽的显卡”中，显示屏蔽记录本身的原因
+    r.reason_code = if b.kind == Record::Failed {
+        Some("previousTestFailed".into())
+    } else {
+        b.reason_code.clone()
+    };
     (r.status, r.reason) = match b.kind {
         Record::Blacklisted => (Status::Blacklisted, None),
         Record::Failed => (

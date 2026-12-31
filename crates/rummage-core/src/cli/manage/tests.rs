@@ -8,7 +8,7 @@ use rummage_proto::{FailedFile, IndexCounts, IndexState, IndexStatus, PauseReaso
 use super::*;
 
 fn args(cmd: &str, list: &[&str]) -> Result<Args, String> {
-    super::super::parse(cmd, list.iter().map(OsString::from))
+    super::super::parse(Language::ZhCn, cmd, list.iter().map(OsString::from))
 }
 
 fn cmd(c: &str, list: &[&str]) -> Cmd {
@@ -90,7 +90,7 @@ fn parse_others() {
         cmd("settings", &["set", "audio_silence_db", "-60"]),
         Cmd::SetSetting {
             key: "audio_silence_db".into(),
-            value: "-60".into(),
+            value: ParamValue::Int(-60),
         }
     );
     assert_eq!(cmd("pause", &[]), Cmd::Pause(None));
@@ -179,6 +179,8 @@ fn folders_output() {
         )]),
         backend: None,
         error: None,
+        error_reason: None,
+        error_args: Default::default(),
         eta_s: None,
         rebuild: None,
         round: None,
@@ -195,7 +197,7 @@ fn folders_output() {
         root(r"C:\", 9000, &[]),
     ];
     assert_eq!(
-        folders_text(&["document", "image"], &roots, Some(&index)),
+        folders_text(Language::ZhCn, &["document", "image"], &roots, Some(&index)),
         format!(
             "识别内容的文件类型：文档、图片（所有文件夹共用）
 索引进度：160 / 200（80%），失败 10，未接电源，已暂停
@@ -209,7 +211,7 @@ fn folders_output() {
         )
     );
     assert_eq!(
-        folders_text(&[], &[], None),
+        folders_text(Language::ZhCn, &[], &[], None),
         "识别内容的文件类型：无（只按文件名搜索）（所有文件夹共用）
 还没有已索引的文件夹，可用 folders add <文件夹> 添加。"
     );
@@ -219,7 +221,7 @@ fn folders_output() {
 fn settings_output() {
     let mut values = params::defaults();
     values.insert("chunk_tokens".into(), ParamValue::Int(256));
-    let text = settings_text(&values);
+    let text = settings_text(Language::ZhCn, &values);
     assert!(text.starts_with("搜索（修改后立即生效）\n  "), "{text}");
     assert!(
         text.contains(
@@ -245,11 +247,11 @@ fn settings_output() {
         assert_eq!(listed, d.shown(), "{}", d.key);
     }
     assert_eq!(
-        range_text(params::def("save_history").unwrap().kind),
+        range_text(params::def("save_history").unwrap(), Language::ZhCn),
         "true 或 false"
     );
     assert_eq!(
-        range_text(params::def("min_relevance").unwrap().kind),
+        range_text(params::def("min_relevance").unwrap(), Language::ZhCn),
         "0–6 的数"
     );
 }
@@ -258,25 +260,105 @@ fn settings_output() {
 fn set_output() {
     let d = params::def("chunk_tokens").unwrap();
     assert_eq!(
-        set_text(d, ParamValue::Int(256), true, &["document"]),
+        set_text(Language::ZhCn, d, ParamValue::Int(256), true, &["document"]),
         "已将 chunk_tokens（文本分段长度（Token））设为 256。将按新设置重建文档的索引，重建期间旧索引仍可搜索。"
     );
     assert_eq!(
-        set_text(d, ParamValue::Int(384), false, &[]),
+        set_text(Language::ZhCn, d, ParamValue::Int(384), false, &[]),
         "chunk_tokens（文本分段长度（Token））已是 384，没有变化。"
     );
     let d = params::def("video_window_s").unwrap();
-    assert!(set_text(d, ParamValue::Int(8), true, &[]).ends_with("此项暂不生效。"));
+    assert!(set_text(Language::ZhCn, d, ParamValue::Int(8), true, &[]).ends_with("此项暂不生效。"));
     let d = params::def("result_limit").unwrap();
     assert_eq!(
-        set_text(d, ParamValue::Int(100), true, &[]),
+        set_text(Language::ZhCn, d, ParamValue::Int(100), true, &[]),
         "已将 result_limit（结果数量上限）设为 100。"
+    );
+}
+
+#[test]
+fn english_settings_json() {
+    use crate::cli::language;
+
+    let (mode, raw) = language::extract(
+        ["--lang", "en", "settings", "--json"]
+            .into_iter()
+            .map(OsString::from),
+    )
+    .unwrap();
+    let lang = language::resolve(mode.unwrap());
+    let mut raw = raw.into_iter();
+    let args = parse(lang, raw.next().unwrap().to_str().unwrap(), raw).unwrap();
+    assert!(args.json && matches!(args.cmd, Cmd::Settings(None)));
+    let defs: Vec<_> = params::PARAMS.iter().filter(|d| d.shown()).collect();
+    let json = settings_json(lang, &defs, &params::defaults());
+    let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let d = data["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["key"] == "video_preset")
+        .unwrap();
+    assert_eq!(d["section"], "Audio and video");
+    assert_eq!(d["label"], "Video recognition mode");
+    assert!(d["help"].as_str().unwrap().starts_with("Objects"));
+    assert_eq!(
+        d["kind"]["Named"]["options"][0],
+        serde_json::json!([1, "Objects"])
+    );
+    assert_eq!(d["basis"], params::def("video_preset").unwrap().basis);
+    assert_eq!(d["default"], d["value"]);
+    assert!(d.get("sectionId").is_none());
+}
+
+#[test]
+fn russian_settings() {
+    let (mode, raw) = crate::cli::language::extract(
+        ["settings", "--json", "--lang=ru"]
+            .into_iter()
+            .map(OsString::from),
+    )
+    .unwrap();
+    let lang = crate::cli::language::resolve(mode.unwrap());
+    assert_eq!(lang, Language::Ru);
+    let args = parse(lang, "settings", raw.into_iter().skip(1)).unwrap();
+    assert!(args.json && matches!(args.cmd, Cmd::Settings(None)));
+    let defs = [
+        params::def("video_preset").unwrap(),
+        params::def("image_tokens").unwrap(),
+    ];
+    let json = settings_json(lang, &defs, &params::defaults());
+    assert!(json.is_ascii());
+    let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(data["protocol"], PROTOCOL_VERSION);
+    let d = &data["settings"][0];
+    assert_eq!(d["section"], "Аудио и видео");
+    assert_eq!(d["label"], "Режим распознавания видео");
+    assert!(d["help"].as_str().unwrap().contains("«Объекты»"));
+    assert_eq!(
+        d["kind"]["Named"]["options"][0],
+        serde_json::json!([1, "Объекты"])
+    );
+    assert_eq!(d["default"], d["value"]);
+    assert_eq!(d["basis"], params::def("video_preset").unwrap().basis);
+    assert_eq!(data["settings"][1]["kind"]["Named"]["unit"], "токенов");
+    let text = settings_text(lang, &params::defaults());
+    assert!(text.contains("Стандартная (280 токенов)"));
+    assert!(!text.contains(|c| matches!(c, '\u{4e00}'..='\u{9fff}')));
+    assert_eq!(
+        cmd("settings", &["set", "video_preset", "дЕйСтВиЯ"]),
+        Cmd::SetSetting {
+            key: "video_preset".into(),
+            value: ParamValue::Int(2),
+        }
     );
 }
 
 #[test]
 fn failed_output() {
     let file = |path: &str, retryable| FailedFile {
+        reason_code: None,
+        reason_args: Default::default(),
         file_id: 1,
         name: String::new(),
         path: path.into(),
@@ -285,9 +367,29 @@ fn failed_output() {
         failed_at: 0,
         retryable,
     };
-    assert_eq!(failed_text(&[], 0, 0), "没有建立索引失败的文件。");
+    let mut legacy = file("a.pdf", true);
+    for lang in [Language::En, Language::Ru] {
+        assert!(
+            failed_text(lang, std::slice::from_ref(&legacy), 1, 1)
+                .contains("文件已损坏，无法读取。")
+        );
+    }
+    legacy.reason = Some(String::new());
     assert_eq!(
-        failed_text(&[file(r"D:\a.pdf", true), file(r"D:\b.docx", false)], 5, 4),
+        crate::cli::messages::failure(&legacy, Language::En),
+        "The cause of the indexing failure is unknown."
+    );
+    assert_eq!(
+        failed_text(Language::ZhCn, &[], 0, 0),
+        "没有建立索引失败的文件。"
+    );
+    assert_eq!(
+        failed_text(
+            Language::ZhCn,
+            &[file(r"D:\a.pdf", true), file(r"D:\b.docx", false)],
+            5,
+            4
+        ),
         "共 5 个文件建立索引失败，其中 4 个可以重试：
   D:\\a.pdf
     文件已损坏，无法读取。
@@ -313,9 +415,54 @@ fn plain_converts_settings_location() {
 
 #[test]
 fn usage_lists_commands() {
-    let usage = crate::cli::usage();
+    let usage = crate::cli::usage(Language::ZhCn);
     for c in crate::cli::COMMANDS {
         assert!(usage.contains(&format!("rummage-core {c}")), "{c}");
     }
     assert!(usage.contains("1–10080"), "{usage}");
+}
+
+#[test]
+fn english_settings_and_failure_details() {
+    let text = settings_text(Language::En, &params::defaults());
+    assert!(text.contains("Standard (280 Token)") && text.contains("Video recognition mode"));
+    assert!(!text.contains(['图', '文', '标', '。', '，', '（']));
+    assert_eq!(
+        cmd("settings", &["set", "video_preset", "aCtIoNs"]),
+        Cmd::SetSetting {
+            key: "video_preset".into(),
+            value: ParamValue::Int(2),
+        }
+    );
+    let file = FailedFile {
+        file_id: 1,
+        name: "图.png".into(),
+        path: r"D:\图.png".into(),
+        kind: "image".into(),
+        reason: Some("画面尺寸无效。".into()),
+        reason_code: Some("invalidDimensions".into()),
+        reason_args: BTreeMap::from([
+            ("width".into(), rummage_proto::ErrorArg::Int(1)),
+            ("height".into(), rummage_proto::ErrorArg::Int(2048)),
+        ]),
+        failed_at: 0,
+        retryable: true,
+    };
+    let files = [file];
+    let ru = failed_text(Language::Ru, &files, 1, 1);
+    assert!(ru.contains(r"D:\图.png") && ru.contains("Размеры кадра не поддерживаются (1 × 2048)"));
+    let text = failed_text(Language::En, &files, 1, 1);
+    assert!(text.contains(r"D:\图.png") && text.contains("1 x 2048") && !text.contains("画面"));
+    let json = ascii_json(&FailedOut {
+        protocol: PROTOCOL_VERSION,
+        total: 1,
+        retryable: 1,
+        files: &files,
+    });
+    assert!(json.is_ascii());
+    let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let f = &data["files"][0];
+    assert_eq!(f["reason"], "画面尺寸无效。");
+    assert_eq!(f["reasonCode"], "invalidDimensions");
+    assert_eq!(f["reasonArgs"]["height"], 2048);
 }

@@ -70,13 +70,14 @@ class PowerJob : JobService() {
     @Volatile private var running = false
 
     /** 请用户打开应用继续 */
-    private fun askToOpen(ctx: Context) {
+    private fun askToOpen(context: Context) {
+      val ctx = localizedContext(context)
       val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-      IndexService.channels(nm)
+      IndexService.channels(ctx, nm)
       val n = Notification.Builder(ctx, IndexService.NOTICE_CHANNEL)
         .setSmallIcon(R.drawable.rummage_notification)
-        .setContentTitle("已接上电源")
-        .setContentText("打开 Rummage 即可继续建立索引")
+        .setContentTitle(ctx.getString(R.string.rummage_charging))
+        .setContentText(ctx.getString(R.string.rummage_open_to_resume))
         .setContentIntent(IndexService.openApp(ctx))
         .setAutoCancel(true)
         .build()

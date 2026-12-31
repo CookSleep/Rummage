@@ -189,7 +189,14 @@ pub(super) fn sweep_thumbs(state: &State) {
 pub(super) fn respond(state: &Arc<State>, body: Request) -> Result<Reply, ApiError> {
     match body {
         Request::DbStatus => Ok(Reply::DbStatus {
-            error: state.db.as_ref().err().cloned(),
+            error: state.db.as_ref().err().map(|e| e.message.clone()),
+            error_reason: state.db.as_ref().err().and_then(|e| e.reason.clone()),
+            error_args: state
+                .db
+                .as_ref()
+                .err()
+                .map(|e| e.args.clone())
+                .unwrap_or_default(),
             rebuildable: state.db_rebuildable,
         }),
         Request::ClearIndex => clear_index(state),
@@ -432,6 +439,8 @@ mod tests {
         assert_eq!(
             respond(&state, Request::DbStatus),
             Ok(Reply::DbStatus {
+                error_reason: None,
+                error_args: Default::default(),
                 error: None,
                 rebuildable: false
             })
@@ -450,9 +459,16 @@ mod tests {
         let dir = crate::test_dir();
         fs::write(dir.path().join("index.db"), vec![0x5a; 8192]).unwrap();
         let state = open(dir.path());
-        let Ok(Reply::DbStatus { error, rebuildable }) = respond(&state, Request::DbStatus) else {
+        let Ok(Reply::DbStatus {
+            error,
+            rebuildable,
+            error_reason,
+            ..
+        }) = respond(&state, Request::DbStatus)
+        else {
             panic!("应返回数据库状态");
         };
+        assert_eq!(error_reason.as_deref(), Some("database.corrupt"));
         assert!(error.is_some_and(|e| e.contains("损坏")));
         assert!(rebuildable);
         // 不可写等清除也无济于事的情况不建议重建
@@ -463,6 +479,8 @@ mod tests {
             respond(&state, Request::DbStatus),
             Ok(Reply::DbStatus {
                 error: Some(Db::open(&blocked).err().unwrap().to_string()),
+                error_reason: state.db.as_ref().err().unwrap().reason.clone(),
+                error_args: state.db.as_ref().err().unwrap().args.clone(),
                 rebuildable: false
             })
         );

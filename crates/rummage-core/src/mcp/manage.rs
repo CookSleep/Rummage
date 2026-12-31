@@ -4,7 +4,7 @@
 //! - 参数写法同 `params`：可选参数用 `#[serde(default)]`，宽松解析，schema 中不出现 `null`（`Option` 字段用自定义 schema，
 //!   并以 `skip_serializing_if` 让 schemars 不输出 `null` 默认值）。
 //! - 文件夹路径必须是绝对路径；移除、修改时必须是已索引的文件夹（同 `search_files` 的 `folder`）。
-//! - 结果是简洁的英文文本；参数的名称、说明（参数表中的中文）原样输出。
+//! - 结果是简洁的英文文本，参数说明与选项使用英文。
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +15,7 @@ use std::path::Path;
 use chrono::{Local, TimeZone};
 use rmcp::schemars::{self, JsonSchema, Schema, SchemaGenerator, json_schema};
 use rummage_proto::{
-    FailedFile, Group, IndexStatus, ParamDef, ParamKind, ParamValue, Reply, Request, RootInfo,
+    FailedFile, Group, IndexStatus, Language, ParamDef, ParamValue, Reply, Request, RootInfo,
     params, whole_drive,
 };
 use serde::{Deserialize, Deserializer};
@@ -25,7 +25,7 @@ use super::params::int;
 use super::{Server, bad, kinds_param, rummage, unexpected};
 use crate::manage::{
     CONTENT_KINDS, MAX_PAUSE_MIN, current, enabled_kinds, find_root, kind_changes, parse_value,
-    progress_pct, rebuild_kinds, value_text,
+    progress_pct, range_text, rebuild_kinds, value_text,
 };
 
 /// `list_failed_files` 默认列出的文件数
@@ -286,22 +286,6 @@ pub fn folders_text(kinds: &[&str], roots: &[RootInfo], index: Option<&IndexStat
     out
 }
 
-/// 允许的取值
-pub fn range_text(kind: ParamKind) -> String {
-    match kind {
-        ParamKind::Bool => "true or false".into(),
-        ParamKind::Int { min, max } => format!("integer {min} to {max}"),
-        ParamKind::Float { min, max } => format!("number {min} to {max}"),
-        ParamKind::Named { options, .. } => {
-            let list: Vec<_> = options
-                .iter()
-                .map(|o| value_text(kind, ParamValue::Int(o.0), true))
-                .collect();
-            format!("one of {}", list.join(", "))
-        }
-    }
-}
-
 fn group_text(g: Group) -> &'static str {
     match g {
         Group::Search => "Search (applies immediately)",
@@ -316,9 +300,9 @@ fn setting_text(out: &mut String, d: &ParamDef, value: ParamValue) {
         out,
         "\n  {} = {} | default {} | {}",
         d.key,
-        value_text(d.kind, value, true),
-        value_text(d.kind, (d.default)(), true),
-        range_text(d.kind)
+        value_text(d, value, Language::En),
+        value_text(d, (d.default)(), Language::En),
+        range_text(d, Language::En)
     );
     if d.affects_index {
         let _ = write!(
@@ -327,7 +311,8 @@ fn setting_text(out: &mut String, d: &ParamDef, value: ParamValue) {
             d.index_kinds.join(", ")
         );
     }
-    let _ = write!(out, "\n    {}: {}", d.label, d.help);
+    let text = d.text(Language::En);
+    let _ = write!(out, "\n    {}: {}", text.label, text.help);
 }
 
 /// 参数列表；`only` 不为空时只列这一项
@@ -354,7 +339,7 @@ pub fn settings_text(values: &BTreeMap<String, ParamValue>, only: Option<&ParamD
 
 /// 修改参数后的说明；`changed` 为假时值没有变化，`rebuild` 为要重建的种类
 pub fn set_text(d: &ParamDef, value: ParamValue, changed: bool, rebuild: &[&str]) -> String {
-    let shown = value_text(d.kind, value, true);
+    let shown = value_text(d, value, Language::En);
     if !changed {
         return format!("{} is already {shown}; nothing changed.", d.key);
     }
@@ -366,7 +351,7 @@ pub fn set_text(d: &ParamDef, value: ParamValue, changed: bool, rebuild: &[&str]
             rebuild.join(", ")
         );
     } else if d.affects_index {
-        out.push_str(" It has no effect unless video_preset is 0 (自定义).");
+        out.push_str(" It has no effect unless video_preset is 0 (Custom).");
     }
     if d.key == "selftest_min_cosine" {
         out.push_str(" The new threshold takes effect after the user runs the device check again (Rummage settings → Device).");
@@ -375,14 +360,14 @@ pub fn set_text(d: &ParamDef, value: ParamValue, changed: bool, rebuild: &[&str]
 }
 
 /// MCP 给的值：布尔、数字，或文字（同命令行的写法）
-pub fn json_value(kind: ParamKind, v: &Value) -> Option<ParamValue> {
+pub fn json_value(d: &ParamDef, v: &Value) -> Option<ParamValue> {
     match v {
         Value::Bool(b) => Some(ParamValue::Bool(*b)),
         Value::Number(n) => match n.as_i64() {
             Some(i) => Some(ParamValue::Int(i)),
             None => n.as_f64().map(ParamValue::Float),
         },
-        Value::String(s) => parse_value(kind, s),
+        Value::String(s) => parse_value(d, s),
         _ => None,
     }
 }
@@ -400,7 +385,7 @@ pub fn failed_text(files: &[FailedFile], total: u64, retryable: u64) -> String {
         let _ = write!(
             out,
             "\n    reason: {}",
-            crate::cli::plain(f.reason.as_deref().unwrap_or("unknown"))
+            crate::cli::messages::failure(f, Language::En)
         );
     }
     if total > files.len() as u64 {
@@ -558,12 +543,12 @@ impl Server {
             format!(
                 r#"value for {} must be {}. Example: {{"key": "{}", "value": {}}}"#,
                 d.key,
-                range_text(d.kind),
+                range_text(d, Language::En),
                 d.key,
                 serde_json::to_string(&(d.default)()).unwrap_or_default()
             )
         };
-        let value = json_value(d.kind, &p.value).ok_or_else(msg)?;
+        let value = json_value(d, &p.value).ok_or_else(msg)?;
         let value = params::validate(d.key, &value).map_err(|_| msg())?;
         let before = self.values().await?;
         let changed = before.get(d.key) != Some(&value);
@@ -574,8 +559,8 @@ impl Server {
                 key: d.key.into(),
                 value,
             };
-            if let Reply::DoneWithWarning { message } = self.call(body).await? {
-                let _ = write!(out, "\n{}", rummage(crate::cli::plain(&message)));
+            if let Reply::DoneWithWarning { .. } = self.call(body).await? {
+                let _ = write!(out, "\n{}", rummage(crate::manage::REBUILD_WARNING.into()));
             }
         }
         Ok(out)

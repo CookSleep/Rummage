@@ -23,7 +23,10 @@ mod data_dir;
 mod diagnostics;
 mod failures;
 mod folder_filter;
+mod i18n;
 mod image_query;
+mod media;
+mod open;
 mod open_at;
 mod pause;
 mod releases;
@@ -56,6 +59,7 @@ pub(crate) const WINDOW_STATE: StateFlags = StateFlags::all().difference(StateFl
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    i18n::set(rummage_proto::LanguageMode::Auto, i18n::system());
     // 检查更新（releases、update）用的 rustls 需要进程默认的 ring 加密实现
     rummage_core::models::install_crypto();
     // 日志和 WebView2 都使用数据目录，需最先确定；有待迁移的更改时在此完成迁移，
@@ -109,7 +113,7 @@ pub fn run() {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
             tauri::async_runtime::spawn(async move {
-                responder.respond(search::media(app, path, range).await);
+                responder.respond(media::respond(app, path, range).await);
             });
         })
         .invoke_handler(tauri::generate_handler![
@@ -128,7 +132,7 @@ pub fn run() {
             search::segment_text,
             search::file_details,
             #[cfg(not(target_os = "android"))]
-            search::open_file,
+            open::open_file,
             #[cfg(target_os = "android")]
             android::ui::open_file,
             #[cfg(target_os = "android")]
@@ -137,9 +141,9 @@ pub fn run() {
             android::ui::move_task_to_back,
             #[cfg(target_os = "android")]
             android::ui::safe_area,
-            search::can_open_at,
+            open::can_open_at,
             #[cfg(not(target_os = "android"))]
-            search::reveal_file,
+            open::reveal_file,
             #[cfg(target_os = "android")]
             android::ui::reveal_file,
             search::get_history,
@@ -195,6 +199,7 @@ pub fn run() {
             setup::unblock_gpu,
             setup::index_estimate,
             settings::param_defs,
+            settings::set_ui_language,
             settings::set_root_excludes,
             settings::get_appearance,
             settings::set_appearance,

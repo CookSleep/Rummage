@@ -97,7 +97,7 @@ struct PluginEvent {
 struct Progress<'a> {
     done: u64,
     total: u64,
-    note: Option<&'a str>,
+    pause: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -117,6 +117,17 @@ struct PickFiles<'a> {
 }
 
 impl<R: Runtime> Android<R> {
+    /// 让前台服务与后台作业按当前语言模式重绘通知。
+    pub async fn set_notification_language(&self, mode: &str) -> Result<(), Error> {
+        #[derive(Serialize)]
+        struct Args<'a> {
+            mode: &'a str,
+        }
+        self.0
+            .run_mobile_plugin_async("setNotificationLanguage", Args { mode })
+            .await
+    }
+
     /// 是否已有“所有文件访问”权限
     pub async fn all_files_access(&self) -> Result<bool, Error> {
         let res: Granted = self.0.run_mobile_plugin_async("allFilesAccess", ()).await?;
@@ -177,14 +188,14 @@ impl<R: Runtime> Android<R> {
         Ok(res.path)
     }
 
-    /// 启动前台服务并显示进度通知（`note` 不为空时显示它而不是进度）；系统不允许从后台启动时返回否
+    /// 启动前台服务并显示进度通知（`pause` 不为空时显示对应的暂停原因）；系统不允许从后台启动时返回否
     pub async fn start_service(
         &self,
         done: u64,
         total: u64,
-        note: Option<&str>,
+        pause: Option<&str>,
     ) -> Result<bool, Error> {
-        let args = Progress { done, total, note };
+        let args = Progress { done, total, pause };
         let res: Started = self
             .0
             .run_mobile_plugin_async("startIndexing", args)
@@ -192,14 +203,14 @@ impl<R: Runtime> Android<R> {
         Ok(res.started)
     }
 
-    /// 更新进度通知（`note` 同 `start_service`）；服务没有运行时不做任何事
+    /// 更新进度通知（`pause` 同 `start_service`）；服务没有运行时不做任何事
     pub async fn update_service(
         &self,
         done: u64,
         total: u64,
-        note: Option<&str>,
+        pause: Option<&str>,
     ) -> Result<(), Error> {
-        let args = Progress { done, total, note };
+        let args = Progress { done, total, pause };
         self.0.run_mobile_plugin_async("updateIndexing", args).await
     }
 

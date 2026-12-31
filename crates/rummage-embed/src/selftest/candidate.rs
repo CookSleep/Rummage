@@ -30,6 +30,7 @@ pub(super) fn test_in_order(
     for (i, r) in reports.iter_mut().enumerate() {
         if stopped && r.backend.accel() && !reused.get(i).is_some_and(|x| *x) {
             r.status = Status::Skipped;
+            r.reason_code = Some("skippedAfterDriverError".into());
             r.reason = Some(SKIPPED_REASON.to_string());
             continue;
         }
@@ -51,12 +52,16 @@ pub(super) fn check_driver_events(r: &mut CandidateReport, start: Instant) -> Ev
                 events.len(),
                 events.join("；")
             );
-            r.fail("检测期间显卡驱动出现错误，为避免影响系统，已屏蔽这块显卡，更新显卡驱动后可以重新检测。".to_string());
+            r.fail(
+                "driverError",
+                "检测期间显卡驱动出现错误，为避免影响系统，已屏蔽这块显卡，更新显卡驱动后可以重新检测。".to_string(),
+            );
             Events::Found
         }
         Err(err) => {
             log::warn!("无法读取系统日志，不能确认自检期间显卡驱动是否重置：{err}");
             r.fail(
+                "eventLogUnavailable",
                 "无法读取系统日志，不能确认检测期间显卡驱动是否出错，本次不使用这块显卡。"
                     .to_string(),
             );
@@ -119,10 +124,13 @@ pub(super) fn wait_limited(
                 Err(RecvTimeoutError::Timeout) => {
                     r.driver_error = true;
                     r.stuck = true;
-                    r.fail(format!(
-                        "检测被中止后 {} 秒内仍未结束，显卡驱动可能已停止响应，建议重新启动电脑。",
-                        grace.as_secs()
-                    ));
+                    r.fail(
+                        "workerStuck",
+                        format!(
+                            "检测被中止后 {} 秒内仍未结束，显卡驱动可能已停止响应，建议重新启动电脑。",
+                            grace.as_secs()
+                        ),
+                    );
                 }
                 Err(RecvTimeoutError::Disconnected) => {}
             }
@@ -144,6 +152,7 @@ pub(super) fn wait_limited(
                 Ok(out) => {
                     *r = CandidateReport {
                         reason: None,
+                        reason_code: None,
                         ..out
                     };
                     true
@@ -151,19 +160,27 @@ pub(super) fn wait_limited(
                 Err(_) => false,
             };
             r.driver_error = true;
-            r.fail(format!(
-                "检测超过 {} 秒仍未完成，已停止检测这块显卡。",
-                limit.as_secs()
-            ));
+            r.fail(
+                "testTimeout",
+                format!(
+                    "检测超过 {} 秒仍未完成，已停止检测这块显卡。",
+                    limit.as_secs()
+                ),
+            );
             if !returned {
                 r.stuck = true;
-                r.fail(format!(
-                    "停止后 {} 秒内仍未结束，显卡驱动可能已停止响应，建议重新启动电脑。",
-                    grace.as_secs()
-                ));
+                r.fail(
+                    "workerStuck",
+                    format!(
+                        "停止后 {} 秒内仍未结束，显卡驱动可能已停止响应，建议重新启动电脑。",
+                        grace.as_secs()
+                    ),
+                );
             }
         }
-        Err(RecvTimeoutError::Disconnected) => r.fail("检测意外中断。".to_string()),
+        Err(RecvTimeoutError::Disconnected) => {
+            r.fail("testInterrupted", "检测意外中断。".to_string())
+        }
     }
 }
 
@@ -212,7 +229,10 @@ fn measure(
                 v.len(),
                 s.want.len()
             );
-            return r.fail("计算结果格式不正确，不能使用这个设备。".to_string());
+            return r.fail(
+                "incorrectResult",
+                "计算结果格式不正确，不能使用这个设备。".to_string(),
+            );
         }
         let cos = vector::cosine(&v, &s.want);
         // NaN 也算不达标。
@@ -231,7 +251,10 @@ fn measure(
             r.name,
             low.join("、")
         );
-        return r.fail("这个设备的计算结果与标准结果相差过大，不能使用。".to_string());
+        return r.fail(
+            "incorrectResult",
+            "这个设备的计算结果与标准结果相差过大，不能使用。".to_string(),
+        );
     }
 
     // GPU 第二遍计时，第一遍兼作预热；CPU 用第一遍的耗时

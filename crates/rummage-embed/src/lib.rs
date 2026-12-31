@@ -148,6 +148,31 @@ pub enum Error {
 pub(crate) const OUT_OF_MEMORY: &str = "显存或内存不足，无法处理此文件。可以在「设置 → 索引」中降低“图片识别精度”，或在「设置 → 高级」中调高“内容识别进程内存上限（GB）”。";
 
 impl Error {
+    /// 文件、引擎与设备检测共用的原因标识。
+    pub fn reason_code(&self) -> &'static str {
+        match self {
+            Self::ModelIo { .. } | Self::ModelSize { .. } => "modelDamaged",
+            Self::NoMmproj => "mediaModelMissing",
+            Self::InvalidInput(_) => "invalidInput",
+            Self::QueryTooLong(_) => "queryTooLong",
+            Self::TooLong(_) => "contentTooLong",
+            Self::BadVector(_) => "incorrectResult",
+            Self::Spawn(_) | Self::InitFailed(_) | Self::GpuMismatch(_) => "initFailed",
+            Self::GpuNotFound(_) => "deviceUnavailable",
+            Self::InitTimeout(_) => "initTimeout",
+            Self::InferTimeout(_) => "inferTimeout",
+            Self::Crashed(_) => "workerCrashed",
+            Self::DeviceLost(_) => "deviceLost",
+            Self::Inference(msg) if msg == OUT_OF_MEMORY => "outOfMemory",
+            Self::Inference(_) | Self::Protocol(_) => "recognitionFailed",
+            Self::Unavailable(_) => "recognitionUnavailable",
+            Self::OutOfMemory(_) => "outOfMemory",
+            Self::Stuck(_) => "workerStuck",
+            Self::Stopped => "workerStopped",
+            Self::Golden(_) => "invalidSamples",
+        }
+    }
+
     /// 显示给用户的整句（文件的索引状态、设备检测结果等，不只针对文件，所以只有缺模型、输入无法识别这类确实针对文件的才写“此文件”）。`Display` 带函数名、返回码等细节，只写进日志
     pub fn user_message(&self) -> String {
         match self {

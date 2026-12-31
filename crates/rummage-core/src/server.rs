@@ -18,7 +18,7 @@
 //! 内存向量索引（`rummage_index::VIndex`）在打开数据库后、启动流水线前载入，载入失败按数据库不可用处理；`Search` 见 `search`。
 //! 暂停建索引（手动暂停、自动暂停的检测线程）与睡眠唤醒见 `pause`。
 //! 按文件 ID 的请求（文件信息、缩略图、片段正文）见 `files`；失败文件的列表与重试见 `failures`。
-//! 设置页的请求（排除规则、外观、通知）见 `settings`；数据库状态、清空索引、缩略图的自动清理与搜索历史见 `data`。
+//! 设置页的请求（参数修改、排除规则、外观、通知）见 `settings`；数据库状态、清空索引、缩略图的自动清理与搜索历史见 `data`。
 //! 参数 `write_log_file` 在启动（`apply_log_setting`，由 main 调用）和修改时生效。
 //! 首次使用引导（引导状态、模型下载与导入、代理、设备自检、预估）见 `setup`；`configure` 在启动流水线前交给它运行库与模型的位置。
 use std::collections::BTreeMap;
@@ -65,7 +65,7 @@ struct Core {
 pub struct State {
     token: String,
     /// 打开或读取失败时为给用户看的原因
-    db: Result<Core, String>,
+    db: Result<Core, ApiError>,
     /// 数据库不可用、且清除后重建能解决（损坏、从迁移备份恢复失败）
     db_rebuildable: bool,
     /// 查询向量缓存
@@ -144,7 +144,7 @@ impl State {
             })
             .map_err(|err| {
                 log::error!("索引数据库不可用：{err}");
-                err.to_string()
+                unavailable(err)
             });
         Arc::new(Self {
             token,
@@ -256,11 +256,37 @@ impl State {
 }
 
 fn root_error(err: RootError) -> ApiError {
-    let code = match err {
-        RootError::Db(_) => ApiError::UNAVAILABLE,
-        _ => ApiError::BAD_REQUEST,
+    use rummage_proto::ErrorArg::Str;
+    let e = api_error(ApiError::BAD_REQUEST, err.to_string());
+    match err {
+        RootError::Db(db) => unavailable(db),
+        RootError::Fs(err) => file_error(err),
+        RootError::NotDir => e.with_reason("folder.notDirectory"),
+        RootError::CloudFolder => e.with_reason("folder.cloud"),
+        RootError::InDataDir => e.with_reason("folder.inDataDir"),
+        RootError::NotFound => e.with_reason("folder.missing"),
+        RootError::Duplicate(path) => e.with_reason("folder.exists").arg("path", Str(path)),
+        RootError::Inside(path) => e.with_reason("folder.inside").arg("path", Str(path)),
+        RootError::Contains(path) => e.with_reason("folder.contains").arg("path", Str(path)),
+        RootError::BadExclude(rule) => e
+            .with_reason("folder.invalidExclude")
+            .arg("rule", Str(rule)),
+        RootError::AbsoluteExclude(rule) => e
+            .with_reason("folder.absoluteExclude")
+            .arg("rule", Str(rule)),
+    }
+}
+
+fn file_error(err: rummage_index::FsError) -> ApiError {
+    use rummage_index::FsError;
+    let e = api_error(ApiError::BAD_REQUEST, err.to_string());
+    let (reason, path) = match err {
+        FsError::Placeholder(path) => ("file.cloudPlaceholder", path),
+        FsError::Unsupported { path, .. } => ("file.unsupportedLocation", path),
+        FsError::Inaccessible(path) => ("file.inaccessible", path),
     };
-    api_error(code, err.to_string())
+    e.with_reason(reason)
+        .arg("path", rummage_proto::ErrorArg::Str(path))
 }
 
 fn root_info(r: Root, state: &State) -> RootInfo {
@@ -277,10 +303,7 @@ fn root_info(r: Root, state: &State) -> RootInfo {
 }
 
 fn api_error(code: &str, message: impl Into<String>) -> ApiError {
-    ApiError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ApiError::new(code, message)
 }
 
 pub async fn handle<S>(stream: S, state: Arc<State>)
@@ -310,14 +333,12 @@ where
     let reply = match decode::<Hello>(&line) {
         Err(_) => Err(api_error(ApiError::BAD_REQUEST, "握手消息格式不正确。")),
         Ok(hello) if hello.protocol != PROTOCOL_VERSION => {
-            Err(api_error(ApiError::PROTOCOL_MISMATCH, {
-                log::warn!(
-                    "界面与核心进程的协议版本不一致：{} 与 {}",
-                    hello.protocol,
-                    PROTOCOL_VERSION
-                );
-                "Rummage 的组件版本不一致，请重新安装 Rummage。"
-            }))
+            log::warn!(
+                "界面与核心进程的协议版本不一致：{} 与 {}",
+                hello.protocol,
+                PROTOCOL_VERSION
+            );
+            Err(ApiError::protocol_mismatch())
         }
         Ok(hello) if !token_eq(&hello.token, &state.token) => Err(api_error(
             ApiError::UNAUTHORIZED,
@@ -494,10 +515,7 @@ async fn process(
 
 /// 数据库不可用时返回 `unavailable`
 fn opened(state: &State) -> Result<&Core, ApiError> {
-    state
-        .db
-        .as_ref()
-        .map_err(|msg| api_error(ApiError::UNAVAILABLE, msg.clone()))
+    state.db.as_ref().map_err(Clone::clone)
 }
 
 /// 需要数据库的请求先取得数据库；不可用时返回 `unavailable`
@@ -506,8 +524,29 @@ fn db(state: &State) -> Result<MutexGuard<'_, Db>, ApiError> {
 }
 
 /// 读写数据库等失败：错误本身是给用户看的整句，原样返回
-fn unavailable(err: impl std::fmt::Display) -> ApiError {
-    api_error(ApiError::UNAVAILABLE, err.to_string())
+fn unavailable(err: DbError) -> ApiError {
+    use rummage_proto::ErrorArg::{Int, Str};
+    let e = api_error(ApiError::UNAVAILABLE, err.to_string());
+    match err {
+        DbError::DriveMissing(path) => e.with_reason("data.driveMissing").arg("path", Str(path)),
+        DbError::Unwritable(path) => e.with_reason("database.readOnly").arg("path", Str(path)),
+        DbError::TooNew => e.with_reason("database.tooNew"),
+        DbError::Backup => e.with_reason("database.backupFailed"),
+        DbError::Migrate(version) => e
+            .with_reason("database.migrationFailed")
+            .arg("version", Int(version as i64)),
+        DbError::Restore(path) => e
+            .with_reason("database.restoreFailed")
+            .arg("path", Str(path)),
+        DbError::RestoreFailed { backup } => e
+            .with_reason("database.corruptBackup")
+            .arg("path", Str(backup.to_string_lossy().into_owned())),
+        DbError::DiskFull => e.with_reason("database.diskFull"),
+        DbError::Corrupt => e.with_reason("database.corrupt"),
+        DbError::Busy => e.with_reason("database.busy"),
+        DbError::Cancelled => e.with_reason("search.cancelled"),
+        DbError::Sqlite => e.with_reason("database.unavailable"),
+    }
 }
 
 fn respond(body: Request, state: &Arc<State>) -> Result<Reply, ApiError> {
@@ -520,130 +559,6 @@ fn respond(body: Request, state: &Arc<State>) -> Result<Reply, ApiError> {
                 values: state.params(),
             })
         }
-        Request::SetParam { key, value } => {
-            let value = params::validate(&key, &value)
-                .map_err(|err| api_error(ApiError::BAD_REQUEST, err.to_string()))?;
-            // 持有数据库锁直到广播，保证库中、内存中的值与广播顺序一致
-            let db = db(state)?;
-            // 值没变（从未保存过的参数按默认值算）：不重新扫描、不重建引擎、不重建索引
-            if crate::pipeline::param(&state.params(), &key) == value {
-                return Ok(Reply::Done);
-            }
-            let json = serde_json::to_value(value)
-                .expect("ParamValue 只含布尔、整数、浮点数，序列化不会失败");
-            // 原始错误已由数据库模块写入日志
-            db.set_param(&key, &json).map_err(|err| {
-                log::error!("无法保存参数 {key}：{err}");
-                api_error(
-                    ApiError::UNAVAILABLE,
-                    "设置未能保存：索引数据库写入失败，请检查磁盘空间后重试。",
-                )
-            })?;
-            let mut values = lock(&state.params);
-            // 大小、时长、像素上限或开启的类型改了，重新扫描以按新设置判定未完成索引的文件
-            let rescan = [
-                "max_doc_mb",
-                "max_image_mb",
-                "max_audio_min",
-                "max_image_mp",
-                "index_documents",
-                "index_images",
-                "index_audio",
-                "index_video",
-            ]
-            .contains(&key.as_str());
-            let idle = key == "engine_idle_min";
-            // 是否处理图片、音频、视频以 mmproj 可用且 index_images / index_audio / index_video 开启为准；推理线程数、
-            // 推理进程的内存上限、启动时限与单次推理时限在创建引擎时读取。改了就重建引擎（预处理线程数在启动流水线时决定，重启后才变）
-            let reload = [
-                "index_images",
-                "index_audio",
-                "index_video",
-                "index_threads",
-                "worker_mem_gb",
-                "worker_init_timeout_s",
-                "infer_timeout_s",
-            ]
-            .contains(&key.as_str());
-            // 影响索引的参数改了值就重建受影响的部分；值没变的已在前面返回
-            let def = params::def(&key).expect("validate 已确认参数存在");
-            let mut affected = def.affects_index;
-            let void = pipeline::void_kinds(&key);
-            // 视频的高级项只在预设为“自定义”时生效：实际设置没变就不重建
-            let video_before = pipeline::video_opts(&values);
-            let pause = [
-                "pause_on_battery",
-                "pause_on_fullscreen",
-                "pause_when_screen_on",
-                "pause_when_hot",
-                "slow_when_hot",
-                "thermal_slow_headroom",
-                "min_free_disk_gb",
-            ]
-            .contains(&key.as_str());
-            let log = key == "write_log_file";
-            let toggle = [
-                "index_documents",
-                "index_images",
-                "index_audio",
-                "index_video",
-            ]
-            .contains(&key.as_str());
-            values.insert(key, value);
-            if def.index_kinds == ["video"] && pipeline::video_opts(&values) == video_before {
-                affected = false;
-            }
-            if log {
-                apply_log_setting(&values);
-            }
-            // 在锁内广播，保证各连接收到的事件顺序与修改顺序一致；没有订阅者时 send 返回错误，忽略
-            let _ = state.events.send(Event::ParamsChanged {
-                values: values.clone(),
-            });
-            if rescan {
-                state.queue_scan(ScanJob::All);
-            }
-            // 资源占用的参数立即生效；判定暂停要取数据库锁和参数锁，先释放
-            drop(values);
-            drop(db);
-            let Some(p) = state.pipeline.get() else {
-                if pause {
-                    state.refresh_pause();
-                }
-                return Ok(Reply::Done);
-            };
-            if idle {
-                p.apply_engine_idle();
-            }
-            if reload {
-                p.reload();
-            }
-            if pause {
-                state.refresh_pause();
-            }
-            // 开启文件类型后，按当前设置检查这一类已建好的文件
-            if !affected && !toggle {
-                return Ok(Reply::Done);
-            }
-            // 正在处理的这几类作业按旧参数计算，结果作废；打开或关闭文件类型时正在处理的文档的内嵌媒体也按旧设置算的
-            let active: &[&str] = if affected { &void } else { &["document"] };
-            match p.requeue(active) {
-                Ok(n) => {
-                    if !n.is_empty() {
-                        log::info!("参数修改后重建 {n:?} 个文件的索引。");
-                    }
-                    Ok(Reply::Done)
-                }
-                // 参数已保存，照常回复成功；下次启动时会再检查
-                Err(err) => {
-                    log::error!("参数已保存，但无法安排重建索引：{err}");
-                    Ok(Reply::DoneWithWarning {
-                        message: "设置已保存，但未能安排重建索引，已建好的文件仍按旧设置。重新启动 Rummage 后会再试。"
-                            .into(),
-                    })
-                }
-            }
-        }
         Request::PauseIndexing { until } => state.set_manual_pause(Some(until)),
         Request::ResumeIndexing => state.set_manual_pause(None),
         Request::BackgroundQuota { exhausted } => {
@@ -654,9 +569,7 @@ fn respond(body: Request, state: &Arc<State>) -> Result<Reply, ApiError> {
         // 回复写出后由 session 通知主循环退出
         Request::Shutdown => Ok(Reply::Done),
         Request::ListRoots => {
-            let roots = db(state)?
-                .list_roots()
-                .map_err(|err| api_error(ApiError::UNAVAILABLE, err.to_string()))?;
+            let roots = db(state)?.list_roots().map_err(unavailable)?;
             Ok(Reply::Roots {
                 roots: roots.into_iter().map(|r| root_info(r, state)).collect(),
             })
@@ -750,7 +663,8 @@ fn respond(body: Request, state: &Arc<State>) -> Result<Reply, ApiError> {
         | Request::SetPreferredDevice { .. }
         | Request::UnblockGpu { .. }
         | Request::Estimate) => setup::respond(state, body),
-        body @ (Request::SetRootExcludes { .. }
+        body @ (Request::SetParam { .. }
+        | Request::SetRootExcludes { .. }
         | Request::GetAppearance
         | Request::SetAppearance { .. }
         | Request::GetNotices

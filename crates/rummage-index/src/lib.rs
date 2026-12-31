@@ -32,7 +32,7 @@ pub use folder_filter::{FolderEntry, find_scope, normalize_rel};
 pub use fsx::{FsError, IoCause, check_volume, ensure_local, io_cause, io_kind};
 pub use hash::{HashError, content_hash, quick_hash, quick_hash_with_id};
 pub use jobs::{
-    Applied, Claimed, ENCRYPTED, JobCounts, MAX_ATTEMPTS, NewSegment, Outcome, PART_MEDIA,
+    Applied, Claimed, ENCRYPTED, Failure, JobCounts, MAX_ATTEMPTS, NewSegment, Outcome, PART_MEDIA,
     PART_TEXT,
 };
 pub use rebuild::{MEDIA_EXTS, Wanted};

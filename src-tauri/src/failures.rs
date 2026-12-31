@@ -3,8 +3,7 @@ use rummage_proto::{ApiError, FailedCursor, FailedFile, Reply, Request};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
-use crate::core;
-use crate::search::unexpected;
+use crate::core::{self, unexpected};
 
 /// 对应前端 `src/types.ts` 的 `FailedPage`
 #[derive(Serialize)]

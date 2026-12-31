@@ -13,8 +13,8 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::core::error;
 use crate::data::DataDir;
-use crate::search::error;
 
 pub const UPDATE: &str = "update";
 pub const META_FILE: &str = "update.json";
@@ -32,7 +32,15 @@ impl Drop for BusyGuard {
 /// 开始下载或安装；已有任务在进行中时报错
 pub fn acquire() -> Result<BusyGuard, ApiError> {
     if BUSY.swap(true, Ordering::AcqRel) {
-        return Err(error(UPDATE, "已有更新任务在进行中。"));
+        return Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "已有更新任务在进行中。",
+                "An update is already in progress.",
+                "Обновление уже выполняется.",
+            ),
+        )
+        .with_reason("update.busy"));
     }
     Ok(BusyGuard)
 }
@@ -85,12 +93,45 @@ pub fn is_locked(err: &io::Error) -> bool {
 /// 保存失败中用户能自行处理的原因给出整句
 pub fn save_error(err: io::Error) -> ApiError {
     if is_locked(&err) {
-        return error(UPDATE, "更新包文件被占用，请稍后重试。");
+        return error(
+            UPDATE,
+            crate::i18n::t(
+                "更新包文件被占用，请稍后重试。",
+                "The update package is in use. Try again later.",
+                "Пакет обновления занят. Повторите попытку позже.",
+            ),
+        )
+        .with_reason("update.packageBusy");
     }
     match err.kind() {
-        ErrorKind::StorageFull => error(UPDATE, "磁盘空间不足，无法保存更新包。"),
-        ErrorKind::PermissionDenied => error(UPDATE, "没有写入权限，无法保存更新包。"),
-        _ => error(UPDATE, format!("保存更新包失败：{err}")),
+        ErrorKind::StorageFull => error(
+            UPDATE,
+            crate::i18n::t(
+                "磁盘空间不足，无法保存更新包。",
+                "There is not enough disk space to save the update.",
+                "На диске недостаточно места для сохранения обновления.",
+            ),
+        )
+        .with_reason("update.diskFull"),
+        ErrorKind::PermissionDenied => error(
+            UPDATE,
+            crate::i18n::t(
+                "没有写入权限，无法保存更新包。",
+                "Write permission is required to save the update.",
+                "Для сохранения обновления нужны права на запись.",
+            ),
+        )
+        .with_reason("update.writeDenied"),
+        _ => error(
+            UPDATE,
+            crate::i18n::localized!(
+                "保存更新包失败：{err}",
+                "Could not save the update. {err}",
+                "Не удалось сохранить обновление. {err}"
+            ),
+        )
+        .with_reason("update.saveFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string())),
     }
 }
 

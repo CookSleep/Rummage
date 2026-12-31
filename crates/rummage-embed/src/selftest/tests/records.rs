@@ -25,6 +25,7 @@ fn cache_hit_and_blacklist() {
         }),
         blacklist: vec![Blacklisted {
             key: keys[1].clone(),
+            reason_code: None,
             reason: "超时".to_string(),
             kind: Record::Blacklisted,
         }],
@@ -82,10 +83,15 @@ fn records_and_unblock() {
         }),
         blacklist: Vec::new(),
     };
-    cache.record(keys[1].clone(), Record::Failed, "余弦低于门槛。");
-    cache.record(keys[2].clone(), Record::Blacklisted, "设备丢失。");
+    cache.record(keys[1].clone(), Record::Failed, "余弦低于门槛。", None);
+    cache.record(keys[2].clone(), Record::Blacklisted, "设备丢失。", None);
     // 同一个键再记一次：更新种类与原因，不重复
-    cache.record(keys[1].clone(), Record::Failed, "余弦低于门槛（第二次）。");
+    cache.record(
+        keys[1].clone(),
+        Record::Failed,
+        "余弦低于门槛（第二次）。",
+        None,
+    );
     cache.save(&path).unwrap();
     let back = CacheFile::load(&path);
     assert_eq!(back.blacklist.len(), 2);
@@ -100,8 +106,9 @@ fn records_and_unblock() {
         key_with(&h, Some("2.0".to_string())),
         Record::Blacklisted,
         "",
+        None,
     );
-    cache.record(key_with(&h, None), Record::Blacklisted, "驱动事件。");
+    cache.record(key_with(&h, None), Record::Blacklisted, "驱动事件。", None);
     let c = cache.cached.as_mut().unwrap();
     c.adapters.push("GPU2".to_string());
     c.report.candidates.push(CandidateReport {
@@ -208,8 +215,8 @@ fn manual_pass_unblocks() {
     };
     let blocked = || {
         let mut c = CacheFile::default();
-        c.record(old.clone(), Record::Blacklisted, "设备丢失。");
-        c.record(new.clone(), Record::Failed, "余弦低于门槛。");
+        c.record(old.clone(), Record::Blacklisted, "设备丢失。", None);
+        c.record(new.clone(), Record::Failed, "余弦低于门槛。", None);
         c
     };
     // 自动检测、只测一块时通过不解除
@@ -253,7 +260,12 @@ fn manual_pass_unblocks() {
         from_cache: false,
     };
     cache.merge(
-        vec![(new.clone(), Record::Blacklisted, "设备丢失。".to_string())],
+        vec![(
+            new.clone(),
+            Record::Blacklisted,
+            "设备丢失。".to_string(),
+            None,
+        )],
         &failed,
         true,
     );
@@ -266,7 +278,7 @@ fn auto_skips_ever_blacklisted() {
     let old = key_with(&g, Some("1.0".to_string()));
     let new = key_with(&g, Some("2.0".to_string()));
     let mut cache = CacheFile::default();
-    cache.record(old.clone(), Record::Blacklisted, "设备丢失。");
+    cache.record(old.clone(), Record::Blacklisted, "设备丢失。", None);
     // 驱动更新后：手动检测会再试，自动检测仍跳过
     let mut r = CandidateReport::new(&g, &new);
     assert!(!skip_gpu(&mut r, &new, &cache, &[], false));
@@ -275,7 +287,7 @@ fn auto_skips_ever_blacklisted() {
     assert_eq!(r.reason, None);
     // 未通过（余弦不达标）的记录不影响自动检测：换了驱动可以再试
     let mut failed = CacheFile::default();
-    failed.record(old, Record::Failed, "余弦低于门槛。");
+    failed.record(old, Record::Failed, "余弦低于门槛。", None);
     let mut r = CandidateReport::new(&g, &new);
     assert!(!skip_gpu(&mut r, &new, &failed, &[], true));
     // 另一块显卡的记录不影响
@@ -293,7 +305,7 @@ fn runtime_block_survives_driver_updates() {
     let a = cache.cached.as_ref().unwrap().report.candidates[1].clone();
     let at = |d: &str| key_with(&Candidate::Gpu(gpu("A")), Some(d.to_string()));
     assert_eq!(keys[1], at("1.0"));
-    cache.block(&a, at("2.0"), "设备丢失。");
+    cache.block(&a, at("2.0"), "设备丢失。", "deviceLost");
     assert!(cache.blacklisted(&at("1.0")).is_some());
     assert!(cache.blacklisted(&at("2.0")).is_some());
     assert!(cache.blacklisted(&at("3.0")).is_none());
@@ -311,7 +323,7 @@ fn runtime_block_survives_driver_updates() {
     assert!(!skip_gpu(&mut r, &at("3.0"), &cache, &[], false));
     // 驱动没变时只记一条
     let (mut cache, _) = three([900.0, 10.0, 50.0]);
-    cache.block(&a, at("1.0"), "设备丢失。");
+    cache.block(&a, at("1.0"), "设备丢失。", "deviceLost");
     assert_eq!(cache.blacklist.len(), 1);
 }
 
@@ -319,8 +331,8 @@ fn runtime_block_survives_driver_updates() {
 fn blacklist_not_downgraded() {
     let key = key_with(&Candidate::Gpu(gpu("RTX")), Some("1.0".to_string()));
     let mut cache = CacheFile::default();
-    cache.record(key.clone(), Record::Blacklisted, "设备丢失。");
-    cache.record(key.clone(), Record::Failed, "余弦低于门槛。");
+    cache.record(key.clone(), Record::Blacklisted, "设备丢失。", None);
+    cache.record(key.clone(), Record::Failed, "余弦低于门槛。", None);
     let b = cache.blacklisted(&key).unwrap();
     assert_eq!(
         (b.kind, b.reason.as_str()),
@@ -328,8 +340,8 @@ fn blacklist_not_downgraded() {
     );
     // 未通过可以升级为屏蔽
     let other = key_with(&Candidate::Gpu(gpu("GTX")), Some("1.0".to_string()));
-    cache.record(other.clone(), Record::Failed, "余弦低于门槛。");
-    cache.record(other.clone(), Record::Blacklisted, "设备丢失。");
+    cache.record(other.clone(), Record::Failed, "余弦低于门槛。", None);
+    cache.record(other.clone(), Record::Blacklisted, "设备丢失。", None);
     assert_eq!(cache.blacklisted(&other).unwrap().kind, Record::Blacklisted);
 }
 
@@ -353,10 +365,15 @@ fn same_device_and_pci() {
     // 同型号的两块卡（PCI 号不同）：解除一块只删它的记录（含运行库变化前记下的），另一块仍屏蔽、未通过记录不动
     let other = at("0000:02:00.0", "1.0");
     let mut cache = CacheFile::default();
-    cache.record(k.clone(), Record::Blacklisted, "设备丢失。");
-    cache.record(runtime.clone(), Record::Blacklisted, "驱动事件。");
-    cache.record(at("0000:01:00.0", "2.0"), Record::Failed, "余弦低于门槛。");
-    cache.record(other.clone(), Record::Blacklisted, "设备丢失。");
+    cache.record(k.clone(), Record::Blacklisted, "设备丢失。", None);
+    cache.record(runtime.clone(), Record::Blacklisted, "驱动事件。", None);
+    cache.record(
+        at("0000:01:00.0", "2.0"),
+        Record::Failed,
+        "余弦低于门槛。",
+        None,
+    );
+    cache.record(other.clone(), Record::Blacklisted, "设备丢失。", None);
     assert_eq!(cache.records(&[]).blocked.len(), 2);
     assert!(cache.clear(&k.device_id(), Record::Blacklisted));
     assert!(!cache.ever_blacklisted(&k));
@@ -390,7 +407,7 @@ fn records_after_runtime_change() {
     old.runtime = "llama.cpp b1".to_string();
     // 运行库变化前屏蔽：仍列为已屏蔽（可以解除），自动检测仍跳过；手动检测按新键重测
     let mut cache = CacheFile::default();
-    cache.record(old.clone(), Record::Blacklisted, "设备丢失。");
+    cache.record(old.clone(), Record::Blacklisted, "设备丢失。", None);
     assert_eq!(cache.records(&[]).blocked.len(), 1);
     let mut r = CandidateReport::new(&g, &cur);
     assert!(skip_gpu(&mut r, &cur, &cache, &[], true));
@@ -399,10 +416,10 @@ fn records_after_runtime_change() {
     assert!(!skip_gpu(&mut r, &cur, &cache, &[], false));
     // 运行库变化前未通过：自动与手动检测都重测；同一键的未通过记录则都不测，显示为未通过并写明原因
     let mut cache = CacheFile::default();
-    cache.record(old, Record::Failed, "余弦低于门槛。");
+    cache.record(old, Record::Failed, "余弦低于门槛。", None);
     let mut r = CandidateReport::new(&g, &cur);
     assert!(!skip_gpu(&mut r, &cur, &cache, &[], true));
-    cache.record(cur.clone(), Record::Failed, "余弦低于门槛。");
+    cache.record(cur.clone(), Record::Failed, "余弦低于门槛。", None);
     for auto in [false, true] {
         let mut r = CandidateReport::new(&g, &cur);
         assert!(skip_gpu(&mut r, &cur, &cache, &[], auto));

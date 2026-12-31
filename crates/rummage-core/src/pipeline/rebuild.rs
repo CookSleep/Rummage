@@ -20,10 +20,33 @@ use rummage_proto::{ParamValue, RebuildStatus, params};
 
 use super::{Pipeline, Shared, docmedia, float, int, lock, video_opts};
 
+/// 改为 `value` 后要重建的文件种类；没有变化或此项在当前设置下不生效时为空
+pub fn affected_index_kinds(
+    key: &str,
+    before: &BTreeMap<String, ParamValue>,
+    value: ParamValue,
+) -> &'static [&'static str] {
+    let Some(def) = params::def(key) else {
+        return &[];
+    };
+    if !def.affects_index || params::value(before, key) == value {
+        return &[];
+    }
+    // 视频的高级项只在预设为“自定义”时生效。
+    if def.index_kinds == ["video"] {
+        let mut after = before.clone();
+        after.insert(key.to_string(), value);
+        if video_opts(&after) == video_opts(before) {
+            return &[];
+        }
+    }
+    def.index_kinds
+}
+
 /// 改了参数 `key` 后，正在处理的作业中按旧参数计算、要作废的种类：参数影响的种类；文档内嵌媒体的标记
 /// （`docmedia::tokens`）用整图档位与音频、视频的设置，改这些时还有文档。长图切片的设置不影响文档
-pub(crate) fn void_kinds(key: &str) -> Vec<&'static str> {
-    let mut kinds = params::def(key).map_or(&[][..], |d| d.index_kinds).to_vec();
+pub(crate) fn void_kinds(key: &str, affected: &[&'static str]) -> Vec<&'static str> {
+    let mut kinds = affected.to_vec();
     if key == "image_tokens" || kinds.iter().any(|k| ["audio", "video"].contains(k)) {
         kinds.push("document");
     }

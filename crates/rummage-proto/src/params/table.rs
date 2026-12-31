@@ -43,6 +43,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "index_documents",
         group: Group::Index,
+        section_id: "",
         section: "",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -56,6 +57,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "index_images",
         group: Group::Index,
+        section_id: "",
         section: "",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -69,6 +71,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "index_audio",
         group: Group::Index,
+        section_id: "",
         section: "",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -82,6 +85,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "index_video",
         group: Group::Index,
+        section_id: "",
         section: "",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -95,6 +99,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "chunk_tokens",
         group: Group::Index,
+        section_id: "documents",
         section: "文档",
         kind: ParamKind::Int { min: 128, max: 512 },
         default: || ParamValue::Int(384),
@@ -108,6 +113,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "chunk_overlap_pct",
         group: Group::Index,
+        section_id: "documents",
         section: "文档",
         kind: ParamKind::Int { min: 0, max: 30 },
         default: || ParamValue::Int(15),
@@ -121,6 +127,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "chunk_min_tokens",
         group: Group::Index,
+        section_id: "documents",
         section: "文档",
         kind: ParamKind::Int { min: 0, max: 256 },
         default: || ParamValue::Int(64),
@@ -135,6 +142,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "embed_min_px",
         group: Group::Index,
+        section_id: "documents",
         section: "文档",
         kind: ParamKind::Int { min: 32, max: 1024 },
         default: || ParamValue::Int(128),
@@ -148,6 +156,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "embed_max_per_doc",
         group: Group::Index,
+        section_id: "documents",
         section: "文档",
         kind: ParamKind::Int { min: 0, max: 1000 },
         default: || ParamValue::Int(100),
@@ -161,6 +170,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "embed_repeat_pages",
         group: Group::Index,
+        section_id: "documents",
         section: "文档",
         kind: ParamKind::Int { min: 2, max: 50 },
         default: || ParamValue::Int(3),
@@ -174,6 +184,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "image_tokens",
         group: Group::Index,
+        section_id: "images",
         section: "图片",
         // 值为每张图的视觉 token 档位
         kind: ParamKind::Named {
@@ -207,6 +218,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "long_image_tokens",
         group: Group::Index,
+        section_id: "images",
         section: "图片",
         // 值为长图每一段的视觉 token 档位
         kind: ParamKind::Named {
@@ -234,6 +246,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "long_image_ratio",
         group: Group::Index,
+        section_id: "images",
         section: "图片",
         kind: ParamKind::Float {
             min: 1.5,
@@ -250,6 +263,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "long_image_max_slices",
         group: Group::Index,
+        section_id: "images",
         section: "图片",
         kind: ParamKind::Int { min: 2, max: 32 },
         default: || ParamValue::Int(12),
@@ -264,6 +278,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "audio_segment_s",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Int { min: 1, max: 30 },
         default: || ParamValue::Int(10),
@@ -278,6 +293,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "audio_overlap_s",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Int { min: 0, max: 10 },
         default: || ParamValue::Int(2),
@@ -291,6 +307,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "audio_silence_db",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Int { min: -90, max: -20 },
         default: || ParamValue::Int(-60),
@@ -305,6 +322,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_preset",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Named {
             options: &[
@@ -327,6 +345,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_frame_tokens",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Named {
             options: &[(70, "低"), (140, "标准")],
@@ -343,6 +362,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_window_s",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Int { min: 1, max: 10 },
         default: || ParamValue::Int(2),
@@ -357,6 +377,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_overlap_s",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Int { min: 0, max: 9 },
         default: || ParamValue::Int(0),
@@ -370,6 +391,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_frames",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Int { min: 1, max: 10 },
         default: || ParamValue::Int(2),
@@ -383,6 +405,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_audio",
         group: Group::Index,
+        section_id: "media",
         section: "音频与视频",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(false),
@@ -397,6 +420,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "max_doc_mb",
         group: Group::Index,
+        section_id: "limits",
         section: "文件大小与时长上限",
         kind: ParamKind::Int { min: 1, max: 2000 },
         default: || ParamValue::Int(200),
@@ -410,6 +434,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "max_image_mb",
         group: Group::Index,
+        section_id: "limits",
         section: "文件大小与时长上限",
         kind: ParamKind::Int { min: 1, max: 1000 },
         default: || ParamValue::Int(100),
@@ -423,6 +448,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "max_image_mp",
         group: Group::Index,
+        section_id: "limits",
         section: "文件大小与时长上限",
         kind: ParamKind::Int { min: 10, max: 1000 },
         default: || ParamValue::Int(100),
@@ -437,6 +463,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "max_audio_min",
         group: Group::Index,
+        section_id: "limits",
         section: "文件大小与时长上限",
         kind: ParamKind::Int { min: 1, max: 1440 },
         default: || ParamValue::Int(240),
@@ -450,6 +477,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "rescan_hours",
         group: Group::Index,
+        section_id: "rescan",
         section: "定期检查",
         kind: ParamKind::Int { min: 1, max: 48 },
         default: || ParamValue::Int(6),
@@ -464,6 +492,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "min_relevance",
         group: Group::Search,
+        section_id: "results",
         section: "结果",
         kind: ParamKind::Float { min: 0.0, max: 6.0 },
         default: || ParamValue::Float(3.0),
@@ -477,6 +506,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "result_limit",
         group: Group::Search,
+        section_id: "results",
         section: "结果",
         kind: ParamKind::Int { min: 10, max: 500 },
         default: || ParamValue::Int(100),
@@ -490,6 +520,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "semantic_candidates",
         group: Group::Search,
+        section_id: "results",
         section: "结果",
         kind: ParamKind::Int { min: 20, max: 1000 },
         default: || ParamValue::Int(200),
@@ -503,6 +534,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "weight_semantic",
         group: Group::Search,
+        section_id: "ranking",
         section: "综合排序",
         kind: ParamKind::Float { min: 0.0, max: 2.0 },
         default: || ParamValue::Float(1.0),
@@ -516,6 +548,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "weight_name",
         group: Group::Search,
+        section_id: "ranking",
         section: "综合排序",
         kind: ParamKind::Float { min: 0.0, max: 2.0 },
         default: || ParamValue::Float(1.0),
@@ -529,6 +562,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "weight_text",
         group: Group::Search,
+        section_id: "ranking",
         section: "综合排序",
         kind: ParamKind::Float { min: 0.0, max: 2.0 },
         default: || ParamValue::Float(1.0),
@@ -542,6 +576,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_top_windows",
         group: Group::Search,
+        section_id: "video",
         section: "视频",
         kind: ParamKind::Int { min: 1, max: 50 },
         default: || ParamValue::Int(5),
@@ -555,6 +590,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_merge_gap_ms",
         group: Group::Search,
+        section_id: "video",
         section: "视频",
         kind: ParamKind::Int { min: 0, max: 5000 },
         default: || ParamValue::Int(500),
@@ -568,6 +604,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "save_history",
         group: Group::Search,
+        section_id: "",
         section: "",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -581,6 +618,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "history_limit",
         group: Group::Search,
+        section_id: "",
         section: "",
         kind: ParamKind::Int { min: 1, max: 100 },
         default: || ParamValue::Int(10),
@@ -594,6 +632,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "index_threads",
         group: Group::Resource,
+        section_id: "performance",
         section: "性能",
         kind: ParamKind::Int { min: 1, max: 64 },
         default: index_threads_default,
@@ -608,6 +647,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_decoder",
         group: Group::Resource,
+        section_id: "performance",
         section: "性能",
         kind: ParamKind::Named {
             options: &[(1, "硬件解码"), (0, "软件解码")],
@@ -624,6 +664,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "engine_idle_min",
         group: Group::Resource,
+        section_id: "performance",
         section: "性能",
         kind: ParamKind::Int { min: 1, max: 120 },
         default: || ParamValue::Int(10),
@@ -637,6 +678,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "pause_on_battery",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(!cfg!(target_os = "android")),
@@ -650,6 +692,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "pause_on_low_battery",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -664,6 +707,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "low_battery_percent",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Int { min: 10, max: 80 },
         default: || ParamValue::Int(40),
@@ -677,6 +721,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "pause_when_screen_on",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(false),
@@ -690,6 +735,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "pause_on_fullscreen",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -703,6 +749,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "min_free_disk_gb",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Int { min: 1, max: 100 },
         default: || ParamValue::Int(2),
@@ -716,6 +763,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "pause_when_hot",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -729,6 +777,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "slow_when_hot",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),
@@ -744,6 +793,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "thermal_slow_headroom",
         group: Group::Resource,
+        section_id: "auto_pause",
         section: "自动暂停",
         kind: ParamKind::Named {
             options: &[(70, "稍热"), (80, "较热"), (90, "很热")],
@@ -760,6 +810,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "rrf_k",
         group: Group::Advanced,
+        section_id: "search",
         section: "搜索",
         kind: ParamKind::Int { min: 1, max: 200 },
         default: || ParamValue::Int(60),
@@ -773,6 +824,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "selftest_min_cosine",
         group: Group::Advanced,
+        section_id: "device_checks",
         section: "设备检测",
         kind: ParamKind::Float { min: 0.9, max: 1.0 },
         default: || {
@@ -792,6 +844,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "gpu_selftest_timeout_s",
         group: Group::Advanced,
+        section_id: "device_checks",
         section: "设备检测",
         kind: ParamKind::Int { min: 30, max: 600 },
         default: || ParamValue::Int(120),
@@ -805,6 +858,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "worker_mem_gb",
         group: Group::Advanced,
+        section_id: "recognition",
         section: "内容识别",
         kind: ParamKind::Int { min: 2, max: 64 },
         default: || ParamValue::Int(8),
@@ -818,6 +872,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "worker_init_timeout_s",
         group: Group::Advanced,
+        section_id: "recognition",
         section: "内容识别",
         kind: ParamKind::Int { min: 10, max: 600 },
         default: || ParamValue::Int(120),
@@ -831,6 +886,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "infer_timeout_s",
         group: Group::Advanced,
+        section_id: "recognition",
         section: "内容识别",
         kind: ParamKind::Int { min: 5, max: 600 },
         default: || ParamValue::Int(120),
@@ -844,6 +900,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "file_timeout_s",
         group: Group::Advanced,
+        section_id: "recognition",
         section: "内容识别",
         kind: ParamKind::Int { min: 10, max: 600 },
         default: || ParamValue::Int(60),
@@ -858,6 +915,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "video_max_tokens",
         group: Group::Advanced,
+        section_id: "recognition",
         section: "内容识别",
         kind: ParamKind::Int {
             min: 256,
@@ -878,6 +936,7 @@ pub static PARAMS: &[ParamDef] = &[
     ParamDef {
         key: "write_log_file",
         group: Group::Advanced,
+        section_id: "",
         section: "",
         kind: ParamKind::Bool,
         default: || ParamValue::Bool(true),

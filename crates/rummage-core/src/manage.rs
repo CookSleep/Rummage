@@ -1,5 +1,5 @@
 //! 命令行与 MCP 共用的“查看与操作应用”部分：文件夹、参数、暂停与失败文件。
-//! 两边发出的请求相同（核心已有的 `ListRoots`、`AddRoot`、`SetParam` 等），这里只放与输出语言无关的判断：
+//! 两边发出的请求相同（核心已有的 `ListRoots`、`AddRoot`、`SetParam` 等），共用以下规则：
 //! - 识别内容的文件类型是全局参数 `index_documents` 等（所有文件夹共用，同界面“设置 → 文件夹”的开关），
 //!   给文件夹指定类型即改这几个参数。
 //! - 参数值按参数表解析与校验；是否会重建索引、重建哪几类与核心 `SetParam` 的判断一致（视频的高级项只在
@@ -7,8 +7,8 @@
 //! - 设备选择、模型下载与删除、清空索引、数据目录不开放（不是参数，也不提供对应的子命令或工具）。
 use std::collections::BTreeMap;
 
-use rummage_core::pipeline::video_opts;
-use rummage_proto::{IndexStatus, ParamDef, ParamKind, ParamValue, RootInfo, params};
+pub use rummage_core::pipeline::affected_index_kinds as rebuild_kinds;
+use rummage_proto::{IndexStatus, Language, ParamDef, ParamKind, ParamValue, RootInfo, params};
 
 use crate::cli::folded;
 
@@ -65,14 +65,18 @@ pub fn kind_changes(
         .collect()
 }
 
-/// 文字写的参数值（命令行，或 MCP 中以字符串给出的）：开关接受 true/false、on/off、yes/no、1/0、开/关，
+/// 文字写的参数值（命令行，或 MCP 中以字符串给出的）：开关接受 true/false、on/off、yes/no、1/0、开/关、да/нет、вкл/выкл，
 /// 有名称的选项也接受名称（如“找物体”）。只解析类型，范围由 `params::validate` 校验
-pub fn parse_value(kind: ParamKind, raw: &str) -> Option<ParamValue> {
+pub fn parse_value(d: &ParamDef, raw: &str) -> Option<ParamValue> {
     let raw = raw.trim();
-    match kind {
+    match d.kind {
         ParamKind::Bool => match raw.to_lowercase().as_str() {
-            "true" | "on" | "yes" | "1" | "开" | "开启" => Some(ParamValue::Bool(true)),
-            "false" | "off" | "no" | "0" | "关" | "关闭" => Some(ParamValue::Bool(false)),
+            "true" | "on" | "yes" | "1" | "да" | "вкл" | "开" | "开启" => {
+                Some(ParamValue::Bool(true))
+            }
+            "false" | "off" | "no" | "0" | "нет" | "выкл" | "关" | "关闭" => {
+                Some(ParamValue::Bool(false))
+            }
             _ => None,
         },
         ParamKind::Int { .. } => raw.parse().ok().map(ParamValue::Int),
@@ -82,34 +86,17 @@ pub fn parse_value(kind: ParamKind, raw: &str) -> Option<ParamValue> {
             .filter(|v: &f64| v.is_finite())
             .map(ParamValue::Float),
         ParamKind::Named { options, .. } => raw.parse().ok().map(ParamValue::Int).or_else(|| {
+            let lower = raw.to_lowercase();
             options
                 .iter()
-                .find(|o| o.1 == raw)
+                .find(|o| {
+                    o.1 == raw
+                        || params::option_label(d.key, o.0, Language::En).eq_ignore_ascii_case(raw)
+                        || params::option_label(d.key, o.0, Language::Ru).to_lowercase() == lower
+                })
                 .map(|o| ParamValue::Int(o.0))
         }),
     }
-}
-
-/// 改为 `value` 后要重建的文件种类；没有变化或此项在当前设置下不生效时为空
-pub fn rebuild_kinds(
-    key: &str,
-    before: &BTreeMap<String, ParamValue>,
-    value: ParamValue,
-) -> &'static [&'static str] {
-    let Some(def) = params::def(key) else {
-        return &[];
-    };
-    if !def.affects_index || before.get(key) == Some(&value) {
-        return &[];
-    }
-    if def.index_kinds == ["video"] {
-        let mut after = before.clone();
-        after.insert(key.to_string(), value);
-        if video_opts(&after) == video_opts(before) {
-            return &[];
-        }
-    }
-    def.index_kinds
 }
 
 /// 按路径找已索引的文件夹：不区分大小写，忽略末尾的分隔符与 `/`、`\` 的区别
@@ -118,23 +105,70 @@ pub fn find_root<'a>(roots: &'a [RootInfo], path: &str) -> Option<&'a RootInfo> 
     roots.iter().find(|r| folded(&r.path) == want)
 }
 
-/// 参数值的文字，同界面：有单位的选项写成“标准（140 Token）”，没有单位时只写名称“找物体”；
-/// `ascii` 为是时用半角括号（MCP 的英文输出）：“标准 (140 Token)”
-pub fn value_text(kind: ParamKind, v: ParamValue, ascii: bool) -> String {
-    match (kind, v) {
-        (ParamKind::Named { options, unit }, ParamValue::Int(n)) => {
-            match (options.iter().find(|o| o.0 == n), unit.is_empty()) {
-                (Some(o), true) => o.1.to_string(),
-                (Some(o), false) if ascii => format!("{} ({n} {unit})", o.1),
-                (Some(o), false) => format!("{}（{n} {unit}）", o.1),
-                (None, _) => n.to_string(),
+/// 参数值的文字，同界面：有单位的选项写成“标准（140 Token）”，没有单位时只写名称“找物体”。
+pub fn value_text(d: &ParamDef, v: ParamValue, lang: Language) -> String {
+    match (d.kind, v) {
+        (ParamKind::Named { unit, .. }, ParamValue::Int(n)) => {
+            let name = params::option_label(d.key, n, lang);
+            if name.is_empty() {
+                return n.to_string();
             }
+            if unit.is_empty() {
+                return name.into();
+            }
+            let unit = params::localized_unit(unit, lang);
+            localized!(
+                lang,
+                "{name}（{n} {unit}）",
+                "{name} ({n} {unit})",
+                "{name} ({n} {unit})"
+            )
         }
         (_, ParamValue::Bool(b)) => b.to_string(),
         (_, ParamValue::Int(n)) => n.to_string(),
         (_, ParamValue::Float(f)) => f.to_string(),
     }
 }
+
+pub fn range_text(d: &ParamDef, lang: Language) -> String {
+    match d.kind {
+        ParamKind::Bool => lang
+            .text("true 或 false", "true or false", "true или false")
+            .into(),
+        ParamKind::Int { min, max } => {
+            localized!(
+                lang,
+                "{min}–{max} 的整数",
+                "integer {min} to {max}",
+                "целое число от {min} до {max}"
+            )
+        }
+        ParamKind::Float { min, max } => {
+            localized!(
+                lang,
+                "{min}–{max} 的数",
+                "number {min} to {max}",
+                "число от {min} до {max}"
+            )
+        }
+        ParamKind::Named { options, .. } => {
+            let list = options
+                .iter()
+                .map(|o| value_text(d, ParamValue::Int(o.0), lang))
+                .collect::<Vec<_>>()
+                .join(lang.text("、", ", ", ", "));
+            localized!(
+                lang,
+                "可选 {list}",
+                "one of {list}",
+                "одно из значений: {list}"
+            )
+        }
+    }
+}
+
+pub const REBUILD_WARNING_RU: &str = "Настройка сохранена, но запланировать повторную индексацию не удалось. Перезапустите Rummage, чтобы повторить попытку.";
+pub const REBUILD_WARNING: &str = "The setting was saved, but Rummage could not schedule reindexing. Restart Rummage to try again.";
 
 /// 参数的当前值，没有保存过时为默认值
 pub fn current(values: &BTreeMap<String, ParamValue>, d: &ParamDef) -> ParamValue {
@@ -147,7 +181,7 @@ mod tests {
 
     #[test]
     fn values_from_text() {
-        let def = |k| params::def(k).unwrap().kind;
+        let def = |k| params::def(k).unwrap();
         assert_eq!(
             parse_value(def("save_history"), " Off "),
             Some(ParamValue::Bool(false))
@@ -167,6 +201,17 @@ mod tests {
             Some(ParamValue::Float(1.5))
         );
         assert_eq!(parse_value(def("min_relevance"), "NaN"), None);
+        for d in params::PARAMS {
+            if let ParamKind::Named { options, .. } = d.kind {
+                for &(n, zh) in options {
+                    let ru = params::option_label(d.key, n, Language::Ru);
+                    assert_eq!(parse_value(d, &ru.to_uppercase()), Some(ParamValue::Int(n)));
+                    let en = params::option_label(d.key, n, Language::En);
+                    assert_eq!(parse_value(d, &en.to_uppercase()), Some(ParamValue::Int(n)));
+                    assert_eq!(parse_value(d, zh), Some(ParamValue::Int(n)));
+                }
+            }
+        }
         // 有名称的选项：数值或名称
         assert_eq!(
             parse_value(def("video_preset"), "找动作"),
@@ -177,15 +222,15 @@ mod tests {
             Some(ParamValue::Int(280))
         );
         assert_eq!(
-            value_text(def("image_tokens"), ParamValue::Int(280), false),
+            value_text(def("image_tokens"), ParamValue::Int(280), Language::ZhCn),
             "标准（280 Token）"
         );
         assert_eq!(
-            value_text(def("image_tokens"), ParamValue::Int(280), true),
-            "标准 (280 Token)"
+            value_text(def("image_tokens"), ParamValue::Int(280), Language::En),
+            "Standard (280 Token)"
         );
         assert_eq!(
-            value_text(def("video_preset"), ParamValue::Int(1), false),
+            value_text(def("video_preset"), ParamValue::Int(1), Language::ZhCn),
             "找物体"
         );
     }

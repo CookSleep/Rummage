@@ -51,7 +51,7 @@ fn stops_gpus_after_driver_error() {
     let mut tested = Vec::new();
     test_in_order(&mut reports, &[], |i, r| {
         tested.push(i);
-        r.fail("余弦低于门槛。".to_string());
+        r.fail("incorrectResult", "余弦低于门槛。".to_string());
     });
     assert_eq!(tested, [0, 1]);
 }
@@ -165,7 +165,12 @@ fn verdict_by_evidence() {
     let lost = failed(|r| r.backend_error(String::new(), &Error::DeviceLost("x".into())));
     assert_eq!(verdict(&lost, Events::None), Verdict::Blacklist);
     // 余弦不达标、NaN：未通过
-    let low = failed(|r| r.fail("以下样本与参考向量的余弦低于 0.99：q01。".into()));
+    let low = failed(|r| {
+        r.fail(
+            "incorrectResult",
+            "以下样本与参考向量的余弦低于 0.99：q01。".into(),
+        )
+    });
     assert_eq!(verdict(&low, Events::None), Verdict::Failed);
     let nan = failed(|r| r.backend_error(String::new(), &Error::BadVector("NaN".into())));
     assert!(!nan.driver_error);

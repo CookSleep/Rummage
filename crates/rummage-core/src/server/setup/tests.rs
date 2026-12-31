@@ -1,9 +1,18 @@
 //! 引导请求的测试：引导状态、选择设备与代理、预估，以及子模块共用的辅助函数；设备检测、模型任务的测试在子模块中
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use rummage_embed::selftest as embed_selftest;
+use rummage_embed::space::{self, ModelFile};
+use rummage_index::{Db, normalize_root, scan_root};
+use rummage_proto::{
+    CPU_DEVICE, DeviceStatus, Event, GpuState, KindTotal, ModelTaskKind, ModelTaskPhase,
+    ModelTaskState, PauseReason, ProxyMode, ProxySetting,
+};
+
+use super::models::set_verified;
 use super::*;
 use crate::pipeline::Disabled;
-use rummage_embed::selftest as embed_selftest;
-use rummage_index::{Db, normalize_root, scan_root};
-use rummage_proto::{CPU_DEVICE, DeviceStatus, GpuState, PauseReason, ProxyMode, ProxySetting};
 
 mod blocking;
 mod devices;
@@ -150,10 +159,9 @@ fn preferred_device_and_proxy() {
             url: "socks5://127.0.0.1:1".into(),
         },
     };
-    assert_eq!(
-        respond(&state, bad).unwrap_err().code,
-        ApiError::BAD_REQUEST
-    );
+    let err = respond(&state, bad).unwrap_err();
+    assert_eq!(err.code, ApiError::BAD_REQUEST);
+    assert_eq!(err.reason.as_deref(), Some("proxy.socks"));
     let bad = Request::DownloadModels {
         source: rummage_proto::ModelSource::Custom { url: "x".into() },
         mmproj: false,

@@ -16,10 +16,9 @@ use rummage_proto::{ApiError, Event, ModelTaskKind, ModelTaskState, Reply, Reque
 use tauri::{AppHandle, Listener, Manager, Runtime};
 use tauri_plugin_rummage_android::{Android, Error};
 
-use crate::core;
+use crate::core::{self, error, unexpected};
 use crate::data::DataDir;
 use crate::image_query::{ImageQuery, ImageTokens};
-use crate::search::{error, unexpected};
 use crate::setup::{AddedRoot, common_root};
 
 /// 选中文件的副本目录（`<数据目录>/cache/<name>`）
@@ -63,7 +62,17 @@ pub async fn storage_access<R: Runtime>(app: AppHandle<R>) -> Result<bool, ApiEr
     app.state::<Android<R>>()
         .all_files_access()
         .await
-        .map_err(|err| failed("无法读取存储权限，请重试。", err))
+        .map_err(|err| {
+            failed(
+                crate::i18n::t(
+                    "无法读取存储权限，请重试。",
+                    "Could not check storage permissions. Try again.",
+                    "Не удалось проверить разрешения на доступ к хранилищу. Повторите попытку.",
+                ),
+                err,
+            )
+            .with_reason("android.storageCheck")
+        })
 }
 
 /// 打开系统的“所有文件访问”授权页面，用户返回后报告是否已授权
@@ -74,9 +83,14 @@ pub async fn request_storage_access<R: Runtime>(app: AppHandle<R>) -> Result<boo
         .await
         .map_err(|err| {
             failed(
-                "无法打开授权页面，请在系统设置中为 Rummage 开启“所有文件访问”权限。",
+                crate::i18n::t(
+                    "无法打开授权页面，请在系统设置中为 Rummage 开启“所有文件访问”权限。",
+                    "Grant Rummage all files access in system settings.",
+                    "Разрешите Rummage доступ ко всем файлам в настройках системы.",
+                ),
                 err,
             )
+            .with_reason("android.storageSettings")
         })
 }
 
@@ -99,15 +113,30 @@ pub async fn add_root<R: Runtime>(app: AppHandle<R>) -> Result<Option<AddedRoot>
         .state::<Android<R>>()
         .pick_folder()
         .await
-        .map_err(|err| failed("无法打开文件夹选择器，请重试。", err))?;
+        .map_err(|err| {
+            failed(
+                crate::i18n::t(
+                    "无法打开文件夹选择器，请重试。",
+                    "Could not open the folder picker. Try again.",
+                    "Не удалось открыть окно выбора папки. Повторите попытку.",
+                ),
+                err,
+            )
+            .with_reason("android.folderPicker")
+        })?;
     let Some(path) = picked else {
         return Ok(None);
     };
     let Some(path) = path else {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "无法使用此位置：只支持手机存储和存储卡中的文件夹。",
-        ));
+            crate::i18n::t(
+                "无法使用此位置：只支持手机存储和存储卡中的文件夹。",
+                "Choose a folder in internal storage or on a memory card.",
+                "Выберите папку во внутренней памяти или на карте памяти.",
+            ),
+        )
+        .with_reason("android.unsupportedLocation"));
     };
     add(&app, &path).await.map(Some)
 }
@@ -122,15 +151,30 @@ pub async fn pick_subfolder<R: Runtime>(
         .state::<Android<R>>()
         .pick_folder()
         .await
-        .map_err(|err| failed("无法打开文件夹选择器，请重试。", err))?;
+        .map_err(|err| {
+            failed(
+                crate::i18n::t(
+                    "无法打开文件夹选择器，请重试。",
+                    "Could not open the folder picker. Try again.",
+                    "Не удалось открыть окно выбора папки. Повторите попытку.",
+                ),
+                err,
+            )
+            .with_reason("android.folderPicker")
+        })?;
     let Some(path) = picked else {
         return Ok(None);
     };
     let Some(path) = path else {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "无法使用此位置：只支持手机存储和存储卡中的文件夹。",
-        ));
+            crate::i18n::t(
+                "无法使用此位置：只支持手机存储和存储卡中的文件夹。",
+                "Choose a folder in internal storage or on a memory card.",
+                "Выберите папку во внутренней памяти или на карте памяти.",
+            ),
+        )
+        .with_reason("android.unsupportedLocation"));
     };
     crate::folder_filter::locate(&app, root_id, path.to_string_lossy().into_owned())
         .await
@@ -144,7 +188,17 @@ pub async fn add_common_root<R: Runtime>(app: AppHandle<R>, name: String) -> Res
         .state::<Android<R>>()
         .storage_root()
         .await
-        .map_err(|err| failed("无法读取手机存储的位置，请重试。", err))?;
+        .map_err(|err| {
+            failed(
+                crate::i18n::t(
+                    "无法读取手机存储的位置，请重试。",
+                    "Could not locate internal storage. Try again.",
+                    "Не удалось найти внутреннее хранилище. Повторите попытку.",
+                ),
+                err,
+            )
+            .with_reason("android.storageRoot")
+        })?;
     add(&app, &common_root(&storage, &name)?).await.map(drop)
 }
 
@@ -180,7 +234,17 @@ pub async fn import_models<R: Runtime>(app: AppHandle<R>) -> Result<bool, ApiErr
         .state::<Android<R>>()
         .pick_files(&["*/*"], true, &dir)
         .await
-        .map_err(|err| failed("无法读取所选文件，请重新选择。", err))?;
+        .map_err(|err| {
+            failed(
+                crate::i18n::t(
+                    "无法读取所选文件，请重新选择。",
+                    "Could not read the selected file. Choose it again.",
+                    "Не удалось прочитать выбранный файл. Выберите его ещё раз.",
+                ),
+                err,
+            )
+            .with_reason("file.readFailed")
+        })?;
     let Some(paths) = picked else {
         return Ok(false);
     };
@@ -247,7 +311,17 @@ pub async fn pick_config<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String
         .state::<Android<R>>()
         .pick_files(&["application/json"], false, &dir)
         .await
-        .map_err(|err| failed("无法读取所选文件，请重新选择。", err))?;
+        .map_err(|err| {
+            failed(
+                crate::i18n::t(
+                    "无法读取所选文件，请重新选择。",
+                    "Could not read the selected file. Choose it again.",
+                    "Не удалось прочитать выбранный файл. Выберите его ещё раз.",
+                ),
+                err,
+            )
+            .with_reason("file.readFailed")
+        })?;
     let Some(path) = picked.and_then(|p| p.into_iter().next()) else {
         return Ok(None);
     };
@@ -260,7 +334,18 @@ pub async fn pick_config<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String
         text
     })
     .await
-    .map_err(|err| error(ApiError::INTERNAL, format!("读取配置文件时出错：{err}")))?;
+    .map_err(|err| {
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::localized!(
+                "读取配置文件时出错：{err}",
+                "Could not read the configuration. {err}",
+                "Не удалось прочитать конфигурацию. {err}"
+            ),
+        )
+        .with_reason("config.readFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })?;
     res.map(Some)
 }
 
@@ -285,7 +370,18 @@ where
         write(&path)
     })
     .await
-    .map_err(|err| error(ApiError::INTERNAL, format!("生成导出文件时出错：{err}")))?
+    .map_err(|err| {
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::localized!(
+                "生成导出文件时出错：{err}",
+                "Could not create the export file. {err}",
+                "Не удалось создать файл для экспорта. {err}"
+            ),
+        )
+        .with_reason("android.export")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })?
     .map_err(|err| {
         log::warn!("{message}：{err}");
         error(ApiError::INTERNAL, message)

@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::Error;
 
 mod table;
+mod text;
+pub use text::{LocalizedParamDef, ParamText, localized_unit, option_label, section_title};
 
 pub use table::PARAMS;
 
@@ -58,6 +60,8 @@ pub enum Group {
 pub struct ParamDef {
     pub key: &'static str,
     pub group: Group,
+    #[serde(skip)]
+    pub section_id: &'static str,
     /// 设置页中的小标题，同组同小标题的参数在 `PARAMS` 中相邻排列，界面按顺序分组；
     /// 为空时不在参数列表中显示（文件类型开关、搜索历史、日志在各自的分区中显示）
     pub section: &'static str,

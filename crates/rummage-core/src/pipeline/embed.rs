@@ -15,20 +15,21 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 use rummage_embed::{Error as EmbedError, Input, Priority};
-use rummage_index::{NewSegment, Outcome, Space};
+use rummage_index::{Failure, NewSegment, Outcome, Space};
 use rummage_media::video;
 
 use super::docmedia::Media;
 use super::engine::backend_failed;
+use super::prep::reason::Reason;
 use super::{Engine, Item, Msg, Prepared, RECENT_IMAGES, Shared, Start};
 
 /// (内容哈希, 空间, 参数版本, 定位) → 向量；长图、音频、视频的每一段各一项
 type Recent = HashMap<(Vec<u8>, String, String, String), Vec<f32>>;
 
 enum Fail {
-    Error(String),
+    Error(Failure),
     /// 带音频的视频窗口失败，可以整段改为纯画面
-    Retry(String),
+    Retry(Failure),
     /// 显卡算出无效结果：放回 `pending` 换设备重算，不计失败
     Released,
 }
@@ -245,9 +246,10 @@ fn embed_items(
                 Ok(e) if e.space.0 == sp.id => e.vector,
                 Ok(e) => {
                     log::error!("推理结果的向量空间 {} 与预期的 {} 不符。", e.space, sp.id);
-                    return Err(Fail::Error(
-                        "识别结果与当前设置不符，无法保存。".to_string(),
-                    ));
+                    return Err(Fail::Error(Failure::new(
+                        "spaceMismatch",
+                        "识别结果与当前设置不符，无法保存。",
+                    )));
                 }
                 Err(err) => {
                     p.shared.engine_failed(p.engine, &err, start);
@@ -258,11 +260,7 @@ fn embed_items(
                     let backend = backend_failed(p.engine, &err);
                     let retry = av && !backend && (i == 0 || matches!(err, EmbedError::TooLong(_)));
                     log::warn!("识别失败：{err}");
-                    // 失败原因的主语为此文件（`prep::reason`）；`user_message` 以显卡为主语，留给设备提示用
-                    let msg = match err {
-                        EmbedError::OutOfMemory(_) => "识别此文件时显存或内存不足。".to_string(),
-                        _ => err.user_message(),
-                    };
+                    let msg = err.reason();
                     return Err(if retry {
                         Fail::Retry(msg)
                     } else {

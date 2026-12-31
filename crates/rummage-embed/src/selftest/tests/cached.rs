@@ -37,11 +37,11 @@ fn cached_result_current() {
     runtime.cached.as_mut().unwrap().keys[1].runtime = "llama.cpp b1".to_string();
     assert!(!runtime.current(same, true, false, true));
     let mut black = cache(true, Some(1));
-    black.record(keys[1].clone(), Record::Blacklisted, "设备丢失。");
+    black.record(keys[1].clone(), Record::Blacklisted, "设备丢失。", None);
     assert!(!black.current(same, true, false, true));
     // 显卡有增减或更换都算过期（选中的是 CPU 也一样：新插上的显卡可能更快）
     let mut cpu = cache(true, Some(0));
-    cpu.record(keys[1].clone(), Record::Blacklisted, "设备丢失。");
+    cpu.record(keys[1].clone(), Record::Blacklisted, "设备丢失。", None);
     assert!(cpu.current(same, true, false, true));
     for now in [
         vec![],

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -37,11 +38,16 @@ import java.io.File
 import java.io.IOException
 
 @InvokeArg
+class NotificationLanguageArgs {
+  lateinit var mode: String
+}
+
+@InvokeArg
 class ProgressArgs {
   var done: Long = 0
   var total: Long = 0
   /** 暂停原因；为空时显示进度 */
-  var note: String? = null
+  var pause: String? = null
 }
 
 @InvokeArg
@@ -157,7 +163,7 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
       val dir = File(invoke.parseArgs(OpenFileArgs::class.java).path).parent ?: ""
       val id = StoragePaths.toDocumentId(dir, primary(), volumes())
       if (id == null) {
-        invoke.reject("文件夹不在手机存储或存储卡中：$dir")
+        invoke.reject(localizedContext(activity).getString(R.string.rummage_unsupported_folder, dir))
         return
       }
       val ret = JSObject()
@@ -219,17 +225,26 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
+  fun setNotificationLanguage(invoke: Invoke) {
+    val args = invoke.parseArgs(NotificationLanguageArgs::class.java)
+    val prefs = activity.getSharedPreferences(NOTIFICATION_PREFS, Context.MODE_PRIVATE)
+    prefs.edit().putString("mode", args.mode).apply()
+    IndexService.refreshLanguage(activity.applicationContext)
+    invoke.resolve()
+  }
+
+  @Command
   fun startIndexing(invoke: Invoke) {
     val args = invoke.parseArgs(ProgressArgs::class.java)
     val ret = JSObject()
-    ret.put("started", IndexService.start(activity.applicationContext, args.done, args.total, args.note))
+    ret.put("started", IndexService.start(activity.applicationContext, args.done, args.total, args.pause))
     invoke.resolve(ret)
   }
 
   @Command
   fun updateIndexing(invoke: Invoke) {
     val args = invoke.parseArgs(ProgressArgs::class.java)
-    IndexService.update(activity, args.done, args.total, args.note)
+    IndexService.update(activity, args.done, args.total, args.pause)
     invoke.resolve()
   }
 
@@ -417,7 +432,7 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
     Thread {
       try {
         val src = File(invoke.parseArgs(SaveFileArgs::class.java).path)
-        val out = activity.contentResolver.openOutputStream(uri) ?: throw IOException("无法写入 $uri")
+        val out = activity.contentResolver.openOutputStream(uri) ?: throw IOException(localizedContext(activity).getString(R.string.rummage_write_failed, uri))
         out.use { o -> src.inputStream().use { it.copyTo(o) } }
         val ret = JSObject()
         ret.put("name", displayName(uri))
@@ -520,11 +535,11 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
 
   /** 按显示名复制到 [dir]，同名时加序号；复制失败时删掉写了一半的文件 */
   private fun copy(uri: Uri, dir: File): String {
-    if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建目录 ${dir.absolutePath}")
+    if (!dir.isDirectory && !dir.mkdirs()) throw IOException(localizedContext(activity).getString(R.string.rummage_create_folder_failed, dir.absolutePath))
     val name = displayName(uri).substringAfterLast('/').ifBlank { "file" }
     val file = File(dir, StoragePaths.uniqueName(name) { File(dir, it).exists() })
     try {
-      val input = activity.contentResolver.openInputStream(uri) ?: throw IOException("无法打开 $uri")
+      val input = activity.contentResolver.openInputStream(uri) ?: throw IOException(localizedContext(activity).getString(R.string.rummage_open_failed, uri))
       input.use { i -> file.outputStream().use { o -> i.copyTo(o) } }
     } catch (e: Exception) {
       file.delete()

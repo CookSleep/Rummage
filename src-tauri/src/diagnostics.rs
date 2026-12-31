@@ -19,8 +19,8 @@ use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy, WEBVIEW_TARGET};
 
+use crate::core::error;
 use crate::data::DataDir;
-use crate::search::error;
 use crate::zip::ZipWriter;
 use crate::{core, platform};
 
@@ -82,10 +82,29 @@ pub async fn open_log_dir(data: State<'_, DataDir>) -> Result<(), ApiError> {
         tauri_plugin_opener::open_path(&dir, None::<&str>).map_err(std::io::Error::other)
     })
     .await
-    .map_err(|err| error(ApiError::INTERNAL, format!("打开日志目录时出错：{err}")))?
+    .map_err(|err| {
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::localized!(
+                "打开日志目录时出错：{err}",
+                "Could not open the log folder. {err}",
+                "Не удалось открыть папку журналов. {err}"
+            ),
+        )
+        .with_reason("diagnostics.openFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })?
     .map_err(|err| {
         log::warn!("无法打开日志目录：{err}");
-        error(ApiError::INTERNAL, "无法打开日志目录，请稍后再试。")
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::t(
+                "无法打开日志目录，请稍后再试。",
+                "Could not open the log folder. Try again later.",
+                "Не удалось открыть папку журналов. Повторите попытку позже.",
+            ),
+        )
+        .with_reason("diagnostics.openFailed")
     })
 }
 
@@ -167,7 +186,7 @@ pub(crate) fn redact(text: &str, known: &[(String, String)]) -> String {
             }
             i += 1;
         }
-        out.push_str("<路径>");
+        out.push_str(crate::i18n::t("<路径>", "<path>", "<путь>"));
     }
     out
 }
@@ -285,9 +304,23 @@ pub async fn export_diagnostics<R: Runtime>(
     #[cfg(not(target_os = "android"))]
     {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let dialog = crate::file_dialog(&app, "导出诊断包")
-            .set_file_name("Rummage 诊断包.zip")
-            .add_filter("ZIP 压缩包", &["zip"]);
+        let dialog = crate::file_dialog(
+            &app,
+            crate::i18n::t(
+                "导出诊断包",
+                "Export diagnostics",
+                "Экспорт диагностических данных",
+            ),
+        )
+        .set_file_name(crate::i18n::t(
+            "Rummage 诊断包.zip",
+            "Rummage diagnostics.zip",
+            "Диагностика Rummage.zip",
+        ))
+        .add_filter(
+            crate::i18n::t("ZIP 压缩包", "ZIP archive", "ZIP-архив"),
+            &["zip"],
+        );
         dialog.save_file(move |path| {
             let _ = tx.send(path);
         });
@@ -298,20 +331,40 @@ pub async fn export_diagnostics<R: Runtime>(
             log::warn!("无法读取所选的保存位置：{err}");
             error(
                 ApiError::BAD_REQUEST,
-                "无法读取所选的保存位置，请重新选择。",
+                crate::i18n::t(
+                    "无法读取所选的保存位置，请重新选择。",
+                    "Could not read the save location. Choose another location.",
+                    "Не удалось определить путь для сохранения. Выберите другое расположение.",
+                ),
             )
+            .with_reason("file.invalidDestination")
         })?;
         let write = package(&app, keep_paths).await?;
         let saved = target.clone();
         tauri::async_runtime::spawn_blocking(move || write(&target))
             .await
-            .map_err(|err| error(ApiError::INTERNAL, format!("生成诊断包时出错：{err}")))?
+            .map_err(|err| {
+                error(
+                    ApiError::INTERNAL,
+                    crate::i18n::localized!(
+                        "生成诊断包时出错：{err}",
+                        "Could not create the diagnostics archive. {err}",
+                        "Не удалось создать архив диагностических данных. {err}",
+                    ),
+                )
+                .with_reason("diagnostics.createFailed")
+                .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+            })?
             .map_err(|err| {
                 log::warn!("无法生成诊断包：{err}");
                 error(
                     ApiError::INTERNAL,
-                    "诊断包未能保存，请确认所选位置可以写入后重试。",
-                )
+                    crate::i18n::t(
+                        "诊断包未能保存，请确认所选位置可以写入后重试。",
+                        "Could not save the diagnostics archive. Check write permissions and try again.",
+                        "Не удалось сохранить архив диагностических данных. Проверьте права на запись и повторите попытку.",
+                    ),
+                ).with_reason("diagnostics.saveFailed")
             })?;
         Ok(Some(saved.display().to_string()))
     }
@@ -321,9 +374,13 @@ pub async fn export_diagnostics<R: Runtime>(
         let write = package(&app, keep_paths).await?;
         crate::android::storage::save_export(
             &app,
-            "Rummage 诊断包.zip",
+            crate::i18n::t("Rummage 诊断包.zip", "Rummage diagnostics.zip", "Диагностика Rummage.zip"),
             "application/zip",
-            "诊断包未能保存，请确认所选位置可以写入后重试。",
+            crate::i18n::t(
+                "诊断包未能保存，请确认所选位置可以写入后重试。",
+                "Could not save the diagnostics archive. Check write permissions and try again.",
+                "Не удалось сохранить архив диагностических данных. Проверьте права на запись и повторите попытку.",
+            ),
             write,
         )
         .await
@@ -347,7 +404,7 @@ async fn package<R: Runtime>(
     let system = json!({
         "appVersion": env!("CARGO_PKG_VERSION"),
         "runtime": rummage_embed::space::RUNTIME,
-        "webview": tauri::webview_version().unwrap_or_else(|err| format!("未知（{err}）")),
+        "webview": tauri::webview_version().unwrap_or_else(|err| crate::i18n::localized!("未知（{err}）", "Unknown ({err})", "Неизвестно ({err})")),
         "os": platform::os_version(),
         "adapters": rummage_embed::adapters(),
         "createdAt": std::time::SystemTime::now()
@@ -360,15 +417,27 @@ async fn package<R: Runtime>(
         let roots = roots.as_array().cloned().unwrap_or_default();
         for (i, r) in roots.iter().enumerate() {
             if let Some(path) = r["path"].as_str() {
-                known.push((path.to_string(), format!("<文件夹 {}>", i + 1)));
+                known.push((
+                    path.to_string(),
+                    crate::i18n::localized!("<文件夹 {}>", "<folder {}>", "<папка {}>", i + 1),
+                ));
             }
         }
-        known.push((dir.display().to_string(), "<数据目录>".into()));
+        known.push((
+            dir.display().to_string(),
+            crate::i18n::t("<数据目录>", "<data folder>", "<папка данных>").into(),
+        ));
         if let Ok(base) = rummage_datadir::base_dir() {
-            known.push((base.display().to_string(), "<安装目录>".into()));
+            known.push((
+                base.display().to_string(),
+                crate::i18n::t("<安装目录>", "<installation folder>", "<папка установки>").into(),
+            ));
         }
         if let Some(home) = std::env::var_os("USERPROFILE") {
-            known.push((home.to_string_lossy().into_owned(), "<用户目录>".into()));
+            known.push((
+                home.to_string_lossy().into_owned(),
+                crate::i18n::t("<用户目录>", "<home folder>", "<домашняя папка>").into(),
+            ));
         }
         // 长的在前：数据目录常在安装目录或用户目录之中
         known.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));

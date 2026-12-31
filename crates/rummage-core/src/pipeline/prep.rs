@@ -334,11 +334,15 @@ pub(super) fn supervise(
             }
             Err(Limit::Timeout) => {
                 log::warn!("处理 {} 超时，已放弃。", job.path.display());
-                format!("处理此文件超过 {} 秒，已放弃。", limit.as_secs_f64())
+                rummage_index::Failure::new(
+                    "fileTimeout",
+                    format!("处理此文件超过 {} 秒，已放弃。", limit.as_secs_f64()),
+                )
+                .with_args(serde_json::json!({"seconds":limit.as_secs_f64()}))
             }
             Err(Limit::Panic(msg)) => {
                 log::error!("处理 {} 时出错：{msg}", job.path.display());
-                "处理此文件时程序出错，已跳过。".to_string()
+                rummage_index::Failure::new("processingFailed", "处理此文件时程序出错，已跳过。")
             }
         };
         if out

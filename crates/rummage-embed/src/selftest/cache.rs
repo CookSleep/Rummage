@@ -66,6 +66,8 @@ pub(super) enum Record {
 pub(super) struct Blacklisted {
     pub(super) key: DeviceKey,
     pub(super) reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reason_code: Option<String>,
     pub(super) kind: Record,
 }
 
@@ -140,16 +142,24 @@ impl CacheFile {
     }
 
     /// 记录一次屏蔽或未通过；同一个键已有记录时更新，但屏蔽不降为未通过（屏蔽的证据更重）
-    pub(super) fn record(&mut self, key: DeviceKey, kind: Record, reason: &str) {
+    pub(super) fn record(
+        &mut self,
+        key: DeviceKey,
+        kind: Record,
+        reason: &str,
+        reason_code: Option<String>,
+    ) {
         match self.blacklist.iter_mut().find(|b| b.key == key) {
             Some(b) if b.kind == Record::Blacklisted && kind == Record::Failed => {}
             Some(b) => {
                 b.kind = kind;
                 b.reason = reason.to_string();
+                b.reason_code = reason_code;
             }
             None => self.blacklist.push(Blacklisted {
                 key,
                 reason: reason.to_string(),
+                reason_code,
                 kind,
             }),
         }
@@ -158,12 +168,18 @@ impl CacheFile {
     /// 运行中屏蔽 `gpu`：按现在的键（`now`，生产中为 `report_key`）记录；与检测时的键（报告中记下的驱动版本）不同时
     /// 两个都记。只记现在的键时，驱动从检测时的 D1 升到 D2 时出错、再升到 D3 后，检测时的键与 D3 都不在记录中，
     /// 自动选用会直接选回它；记下 D1 后它要等用户手动检测才重测
-    pub(super) fn block(&mut self, gpu: &CandidateReport, now: DeviceKey, reason: &str) {
+    pub(super) fn block(
+        &mut self,
+        gpu: &CandidateReport,
+        now: DeviceKey,
+        reason: &str,
+        code: &str,
+    ) {
         let then = key_at(gpu, gpu.driver.clone());
         if then != now {
-            self.record(then, Record::Blacklisted, reason);
+            self.record(then, Record::Blacklisted, reason, Some(code.into()));
         }
-        self.record(now, Record::Blacklisted, reason);
+        self.record(now, Record::Blacklisted, reason, Some(code.into()));
     }
 
     /// `device` 指定的、上次检测通过的显卡；`device` 为空时按性能顺序（`by_speed`）取第一个能用的设备，是 CPU 时为空。
@@ -356,10 +372,15 @@ pub fn last_report(cache_file: &Path) -> Option<SelftestReport> {
 /// 建索引时 `cached_gpu` 选中的 GPU 出现设备丢失、推理进程结束不了，或后端失效且这段时间系统日志中有驱动事件：
 /// 立即按与自检相同的键写入屏蔽记录（检测时与现在的键见 `CacheFile::block`），`cached_gpu` 不再选它，
 /// 用户手动检测且驱动或运行库已更新时，或解除屏蔽（`clear_gpu_records`）后才重测。
-pub fn blacklist_gpu(cache_file: &Path, gpu: &CandidateReport, reason: &str) -> io::Result<()> {
+pub fn blacklist_gpu(
+    cache_file: &Path,
+    gpu: &CandidateReport,
+    reason: &str,
+    code: &str,
+) -> io::Result<()> {
     let _guard = cache_lock();
     let mut cache = CacheFile::load(cache_file);
-    cache.block(gpu, report_key(gpu), reason);
+    cache.block(gpu, report_key(gpu), reason, code);
     cache.save(cache_file)
 }
 
@@ -370,6 +391,7 @@ pub struct BlockedGpu {
     pub pci_id: Option<String>,
     /// 记下的原因；没有时为空
     pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 impl BlockedGpu {
@@ -391,12 +413,12 @@ impl CacheFile {
     /// 视为用户同意解除屏蔽：删除它的屏蔽记录，不再列为已屏蔽（未通过记录不动）
     pub(super) fn merge(
         &mut self,
-        records: Vec<(DeviceKey, Record, String)>,
+        records: Vec<(DeviceKey, Record, String, Option<String>)>,
         report: &SelftestReport,
         manual: bool,
     ) {
-        for (key, kind, reason) in records {
-            self.record(key, kind, &reason);
+        for (key, kind, reason, code) in records {
+            self.record(key, kind, &reason, code);
         }
         if !manual {
             return;
@@ -457,11 +479,17 @@ impl CacheFile {
                 .iter_mut()
                 .find(|x| x.description == b.key.description && x.pci_id == b.key.pci_id)
             {
-                Some(x) => x.reason = reason.or(x.reason.take()),
+                Some(x) => {
+                    if reason.is_some() {
+                        x.reason = reason;
+                        x.reason_code = b.reason_code.clone();
+                    }
+                }
                 None => blocked.push(BlockedGpu {
                     description: b.key.description.clone(),
                     pci_id: b.key.pci_id.clone(),
                     reason,
+                    reason_code: b.reason_code.clone(),
                 }),
             }
         }
@@ -517,6 +545,7 @@ impl CacheFile {
 /// 解除屏蔽后的检测结果：记为“已跳过”、不带耗时，下次检测时重测
 pub(super) fn unblocked(r: &mut CandidateReport) {
     r.status = Status::Skipped;
+    r.reason_code = Some("unblockedPendingTest".into());
     r.reason = Some(UNBLOCKED_REASON.to_string());
     r.samples.clear();
     (r.init_ms, r.text_ms, r.image_ms, r.audio_ms, r.video_ms) = (None, None, None, None, None);

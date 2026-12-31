@@ -13,7 +13,7 @@ fn upsert_job(conn: &Connection, id: i64, rec: &Rec, now: i64) -> rusqlite::Resu
     conn.execute(
         "INSERT INTO jobs (file_id, stage, attempts, last_error, priority, updated_at)
          VALUES (?1, 'pending', 0, NULL, ?2, ?3)
-         ON CONFLICT (file_id) DO UPDATE SET stage = 'pending', attempts = 0, last_error = NULL,
+         ON CONFLICT (file_id) DO UPDATE SET stage = 'pending', attempts = 0, last_error = NULL, error_code = NULL, error_args = NULL,
            priority = excluded.priority, updated_at = excluded.updated_at, parts = 3, media_failed = 0",
         params![id, priority(rec.kind, rec.mtime), now],
     )?;

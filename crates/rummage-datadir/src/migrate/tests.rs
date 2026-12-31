@@ -33,7 +33,7 @@ fn change_copies_switches_and_removes_old() {
     assert!(new.join("webview").is_dir());
     assert_eq!(progress.done.load(Ordering::Relaxed), 5);
     assert_eq!(progress.cancel.load(Ordering::Relaxed), COMMITTED);
-    assert_eq!(resolve(base, &none()).unwrap(), new);
+    assert_eq!(resolve(crate::Language::ZhCn, base, &none()).unwrap(), new);
     // 改回默认位置时删除指向文件
     assert_eq!(
         change(base, &new, &data, None, &Progress::default()),
@@ -41,7 +41,7 @@ fn change_copies_switches_and_removes_old() {
     );
     assert!(!base.join(POINTER).exists());
     assert!(!new.exists());
-    assert_eq!(resolve(base, &none()).unwrap(), data);
+    assert_eq!(resolve(crate::Language::ZhCn, base, &none()).unwrap(), data);
     assert_eq!(fs::read(data.join("index.db")).unwrap(), b"db");
 }
 
@@ -175,6 +175,15 @@ fn wait_previous_honors_cancel() {
     );
 }
 
+fn assert_lock_released(base: &Path) {
+    let path = base.join(LOCK);
+    // Windows 的锁文件随句柄关闭自动删除，其他平台的占位实现保留空文件。
+    if cfg!(windows) {
+        assert!(!path.exists());
+    }
+    assert!(platform::lock(&path).unwrap().is_some());
+}
+
 /// 上次迁移中途意外退出（migrating 标记残留）：按启动时指向文件的原始内容判断是否已完成，不重复迁移，标记清理
 #[test]
 fn startup_reports_interrupted_migration() {
@@ -186,7 +195,7 @@ fn startup_reports_interrupted_migration() {
 
     // 指向文件还没写：副本可以删除
     fs::write(base.join(RUNNING), &running).unwrap();
-    let (dir, notices) = startup(base, &none(), None);
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), None);
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices.len(), 1);
     assert!(all_text(&notices[0]).contains("新目录可以删除"));
@@ -197,22 +206,28 @@ fn startup_reports_interrupted_migration() {
     fs::create_dir_all(&new).unwrap();
     write_pointer(base, pointer_text(base, &new, false).as_deref()).unwrap();
     fs::write(base.join(RUNNING), &running).unwrap();
-    let (dir, notices) = startup(base, &none(), None);
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), None);
     assert_eq!(dir.unwrap(), new);
     assert!(all_text(&notices[0]).contains("已切换到新目录"));
     assert!(data.join("index.db").exists());
-    assert!(!base.join(RUNNING).exists() && !base.join(LOCK).exists());
+    assert!(!base.join(RUNNING).exists());
+    assert_lock_released(base);
 
     // 指向文件已写好但新目录无法访问：返回错误，标记保留到能确定时再处理
     fs::remove_dir(&new).unwrap();
     fs::write(base.join(RUNNING), &running).unwrap();
-    let (dir, notices) = startup(base, &none(), None);
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), None);
     assert!(matches!(dir, Err(crate::Error::Missing(missing)) if missing == new));
     assert!(notices.is_empty());
     assert!(base.join(RUNNING).exists());
 
     // 用户选择改用默认目录后，仍按启动时指向文件的原始内容判断为已完成，不能提示删除
-    let (dir, notices) = startup(base, &none(), Some(crate::Fallback::UseDefault));
+    let (dir, notices) = startup(
+        crate::Language::ZhCn,
+        base,
+        &none(),
+        Some(crate::Fallback::UseDefault),
+    );
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices.len(), 2);
     assert_eq!(notices[0].title, "已改用默认数据目录");
@@ -224,9 +239,33 @@ fn startup_reports_interrupted_migration() {
     assert!(!base.join(POINTER).exists() && !base.join(RUNNING).exists());
 }
 
+#[test]
+fn russian_interrupted_migration() {
+    let notice = interrupted(
+        Language::Ru,
+        Path::new("base"),
+        Path::new("old"),
+        &Ok(None),
+        "old\nnew\n123\nnew",
+    );
+    assert_eq!(notice.title, "Предыдущая смена папки данных прервалась");
+    assert_eq!(
+        notice.message,
+        "Данные остались в исходной папке. Новую папку можно удалить."
+    );
+    assert_eq!(notice.paths[0].0, "Исходная папка");
+    assert_eq!(notice.paths[1].0, "Новая папка");
+}
+
 fn interrupted_text(base: &Path, dir: &str, pointer: Option<&str>, marker: &str) -> String {
     let pointer = Ok(pointer.map(str::to_string));
-    all_text(&interrupted(base, Path::new(dir), &pointer, marker))
+    all_text(&interrupted(
+        crate::Language::ZhCn,
+        base,
+        Path::new(dir),
+        &pointer,
+        marker,
+    ))
 }
 
 /// 是否已写好只看指向文件原文与标记第 4 行是否完全相同
@@ -246,7 +285,12 @@ fn interrupted_compares_pointer_text() {
     // U 盘：迁移时是 E:，指向文件省略盘符；完成后再启动时 U 盘变成 F:
     let marker = "E:\\old\nE:\\Rummage 数据\n1\n\\Rummage 数据";
     let base = Path::new(r"F:\Apps\Rummage");
-    let msg = interrupted_text(base, r"F:\Rummage 数据", Some(r"\Rummage 数据"), marker);
+    let dir = if cfg!(windows) {
+        r"F:\Rummage 数据"
+    } else {
+        r"\Rummage 数据"
+    };
+    let msg = interrupted_text(base, dir, Some(r"\Rummage 数据"), marker);
     assert!(msg.contains("已切换到新目录"), "{msg}");
     // 已写好但这次没用上新目录：不能提示删除原目录
     let msg = interrupted_text(
@@ -272,7 +316,13 @@ fn interrupted_compares_pointer_text() {
     let msg = interrupted_text(base, r"F:\old", Some(r"\old"), "F:\\old\nE:\\new\n1");
     assert!(msg.contains("无法确定"), "{msg}");
     let failed: io::Result<Option<String>> = Err(io::Error::other("x"));
-    let notice = interrupted(base, Path::new(r"F:\old"), &failed, &marker);
+    let notice = interrupted(
+        crate::Language::ZhCn,
+        base,
+        Path::new(r"F:\old"),
+        &failed,
+        &marker,
+    );
     assert!(all_text(&notice).contains("无法确定"));
 }
 
@@ -289,7 +339,7 @@ fn run_pending_switches_or_keeps() {
         format!("{}\n{}\n0", data.display(), new.display()),
     ] {
         fs::write(base.join(crate::PENDING), marker).unwrap();
-        let (dir, notice) = run_pending(base, &data);
+        let (dir, notice) = run_pending(crate::Language::ZhCn, base, &data);
         assert_eq!(dir, data);
         assert_eq!(notice.kind, NoticeKind::Warning);
         assert!(all_text(&notice).contains("数据仍在原目录"));
@@ -302,15 +352,15 @@ fn run_pending_switches_or_keeps() {
     let marker = pending_text(base, &data, &new);
     let marker = marker.replace(&format!("\n{}\n", std::process::id()), "\n0\n");
     fs::write(base.join(crate::PENDING), marker).unwrap();
-    let (dir, notices) = startup(base, &none(), None);
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), None);
     assert_eq!(dir.unwrap(), new);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].kind, NoticeKind::Success);
     assert!(!data.exists());
     assert_eq!(fs::read(new.join("index.db")).unwrap(), b"db");
-    assert_eq!(resolve(base, &none()).unwrap(), new);
+    assert_eq!(resolve(crate::Language::ZhCn, base, &none()).unwrap(), new);
     assert!(!base.join(crate::PENDING).exists() && !base.join(RUNNING).exists());
-    assert!(!base.join(LOCK).exists());
+    assert_lock_released(base);
 }
 
 /// 3 行标记以换行结尾，读出空的第 4 行：新目录不是默认目录时不能当作删除指向文件，按不完整处理、不迁移；
@@ -323,14 +373,14 @@ fn empty_pointer_line_requires_default_target() {
     let new = outside.path().join("新数据");
     let marker = format!("{}\n{}\n0\n", data.display(), new.display());
     fs::write(base.join(crate::PENDING), &marker).unwrap();
-    let (dir, notice) = run_pending(base, &data);
+    let (dir, notice) = run_pending(crate::Language::ZhCn, base, &data);
     assert_eq!(dir, data);
     assert!(all_text(&notice).contains("记录不完整"));
     assert!(!new.exists());
     assert!(data.join("index.db").exists());
     assert!(!base.join(POINTER).exists());
     let pointer: io::Result<Option<String>> = Ok(None);
-    let notice = interrupted(base, &data, &pointer, &marker);
+    let notice = interrupted(crate::Language::ZhCn, base, &data, &pointer, &marker);
     assert!(all_text(&notice).contains("数据仍在原目录"));
 }
 
@@ -374,7 +424,7 @@ fn partial_removal_reports_leftover() {
     drop(held);
     assert!(matches!(result, Ok(Some(_))), "{result:?}");
     assert_eq!(fs::read(new.join("index.db")).unwrap(), b"db");
-    assert_eq!(resolve(base, &none()).unwrap(), new);
+    assert_eq!(resolve(crate::Language::ZhCn, base, &none()).unwrap(), new);
     assert!(data.join("index.db").exists());
 }
 
@@ -387,7 +437,7 @@ fn lock_failure_keeps_old_dir() {
     let outside = tempfile::tempdir().unwrap();
     let new = outside.path().join("新数据");
     fs::write(base.join(crate::PENDING), pending_text(base, &data, &new)).unwrap();
-    let (dir, notices) = startup(base, &none(), None);
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), None);
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices.len(), 1);
     assert!(all_text(&notices[0]).contains("无法写入 Rummage 的安装目录"));

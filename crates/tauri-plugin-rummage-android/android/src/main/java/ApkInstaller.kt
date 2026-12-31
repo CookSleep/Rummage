@@ -55,9 +55,10 @@ object ApkInstaller {
               activity.startActivity(confirm)
               return
             }
-            message = "系统没有给出确认界面"
+            message = localizedContext(ctx).getString(R.string.rummage_install_no_confirmation)
           } catch (e: Exception) {
-            message = "无法打开系统的确认界面：${e.message}"
+            Logger.warn(Logger.tags("ApkInstaller"), "无法打开系统的确认界面：${e.message}")
+            message = localizedContext(ctx).getString(R.string.rummage_install_confirmation_failed)
           }
           try {
             installer.abandonSession(id)

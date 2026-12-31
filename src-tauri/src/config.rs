@@ -17,9 +17,8 @@ use rummage_proto::{ApiError, ParamValue, Reply, Request, RootInfo};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::core;
+use crate::core::{self, error, unexpected};
 use crate::platform;
-use crate::search::{error, unexpected};
 
 /// 配置文件大小的上限：远大于正常的配置，防止误选大文件时整个读进内存
 const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
@@ -50,7 +49,7 @@ pub struct Outcome {
     /// 丢弃的参数：文件中不合法的，以及核心拒绝保存的
     dropped_params: u32,
     /// 参数已保存、但需要告诉用户的情况（没能安排重建索引）
-    warning: Option<String>,
+    warning: Option<Reply>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,18 +100,42 @@ fn plan(
 
 /// 读出配置文件的内容；读之前检查占位文件属性，不触发网盘下载
 pub(crate) fn read(path: &Path) -> Result<String, ApiError> {
-    rummage_index::ensure_local(path)
-        .map_err(|err| error(ApiError::BAD_REQUEST, err.to_string()))?;
+    rummage_index::ensure_local(path).map_err(crate::core::file_error)?;
     let too_large = fs::metadata(path).is_ok_and(|m| m.len() > MAX_CONFIG_BYTES);
     if too_large {
-        return Err(error(ApiError::BAD_REQUEST, "这不是 Rummage 的配置文件。"));
+        return Err(error(
+            ApiError::BAD_REQUEST,
+            crate::i18n::t(
+                "这不是 Rummage 的配置文件。",
+                "This is not a Rummage configuration file.",
+                "Выбранный файл не содержит конфигурацию Rummage.",
+            ),
+        )
+        .with_reason("config.invalid"));
     }
     let bytes = fs::read(path).map_err(|err| {
         log::warn!("无法读取配置文件 {}：{err}", path.display());
-        error(ApiError::BAD_REQUEST, "无法读取所选文件，请重新选择。")
+        error(
+            ApiError::BAD_REQUEST,
+            crate::i18n::t(
+                "无法读取所选文件，请重新选择。",
+                "Could not read the selected file. Choose it again.",
+                "Не удалось прочитать выбранный файл. Выберите его ещё раз.",
+            ),
+        )
+        .with_reason("file.readFailed")
     })?;
-    String::from_utf8(bytes)
-        .map_err(|_| error(ApiError::BAD_REQUEST, "这不是 Rummage 的配置文件。"))
+    String::from_utf8(bytes).map_err(|_| {
+        error(
+            ApiError::BAD_REQUEST,
+            crate::i18n::t(
+                "这不是 Rummage 的配置文件。",
+                "This is not a Rummage configuration file.",
+                "Выбранный файл не содержит конфигурацию Rummage.",
+            ),
+        )
+        .with_reason("config.invalid")
+    })
 }
 
 async fn current_params<R: Runtime>(
@@ -157,7 +180,11 @@ pub async fn export_config<R: Runtime>(app: AppHandle<R>) -> Result<bool, ApiErr
     let text = serde_json::to_string_pretty(&file)
         .expect("配置只含字符串键的映射和可序列化的值，序列化不会失败");
     let [y, m, d, ..] = platform::local_time();
-    let name = format!("Rummage 配置 {y:04}-{m:02}-{d:02}.json");
+    let name = crate::i18n::localized!(
+        "Rummage 配置 {y:04}-{m:02}-{d:02}.json",
+        "Rummage configuration {y:04}-{m:02}-{d:02}.json",
+        "Конфигурация Rummage {y:04}-{m:02}-{d:02}.json"
+    );
     save(&app, &name, text).await
 }
 
@@ -168,7 +195,11 @@ async fn save<R: Runtime>(app: &AppHandle<R>, name: &str, text: String) -> Resul
         app,
         name,
         "application/json",
-        "配置未能保存，请确认所选位置可以写入后重试。",
+        crate::i18n::t(
+            "配置未能保存，请确认所选位置可以写入后重试。",
+            "Could not save the configuration. Check write permissions and try again.",
+            "Не удалось сохранить конфигурацию. Проверьте права на запись и повторите попытку.",
+        ),
         move |path| fs::write(path, text),
     )
     .await
@@ -179,12 +210,22 @@ async fn save<R: Runtime>(app: &AppHandle<R>, name: &str, text: String) -> Resul
 #[cfg(not(target_os = "android"))]
 async fn save<R: Runtime>(app: &AppHandle<R>, name: &str, text: String) -> Result<bool, ApiError> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    crate::file_dialog(app, "导出配置")
-        .set_file_name(name)
-        .add_filter("Rummage 配置", &["json"])
-        .save_file(move |path| {
-            let _ = tx.send(path);
-        });
+    crate::file_dialog(
+        app,
+        crate::i18n::t("导出配置", "Export configuration", "Экспорт конфигурации"),
+    )
+    .set_file_name(name)
+    .add_filter(
+        crate::i18n::t(
+            "Rummage 配置",
+            "Rummage configuration",
+            "Конфигурация Rummage",
+        ),
+        &["json"],
+    )
+    .save_file(move |path| {
+        let _ = tx.send(path);
+    });
     let Some(target) = rx.await.ok().flatten() else {
         return Ok(false);
     };
@@ -192,18 +233,38 @@ async fn save<R: Runtime>(app: &AppHandle<R>, name: &str, text: String) -> Resul
         log::warn!("无法读取所选的保存位置：{err}");
         error(
             ApiError::BAD_REQUEST,
-            "无法读取所选的保存位置，请重新选择。",
+            crate::i18n::t(
+                "无法读取所选的保存位置，请重新选择。",
+                "Could not read the save location. Choose another location.",
+                "Не удалось определить путь для сохранения. Выберите другое расположение.",
+            ),
         )
+        .with_reason("file.invalidDestination")
     })?;
     tauri::async_runtime::spawn_blocking(move || fs::write(&target, text))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("保存配置时出错：{err}")))?
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "保存配置时出错：{err}",
+                    "Could not save the configuration. {err}", "Не удалось сохранить конфигурацию. {err}"
+                ),
+            )
+            .with_reason("config.saveFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })?
         .map_err(|err| {
             log::warn!("无法保存配置：{err}");
             error(
                 ApiError::INTERNAL,
-                "配置未能保存，请确认所选位置可以写入后重试。",
+                crate::i18n::t(
+                    "配置未能保存，请确认所选位置可以写入后重试。",
+                    "Could not save the configuration. Check write permissions and try again.",
+                    "Не удалось сохранить конфигурацию. Проверьте права на запись и повторите попытку.",
+                ),
             )
+            .with_reason("config.saveFailed")
         })?;
     Ok(true)
 }
@@ -212,11 +273,21 @@ async fn save<R: Runtime>(app: &AppHandle<R>, name: &str, text: String) -> Resul
 #[cfg(not(target_os = "android"))]
 async fn pick<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, ApiError> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    crate::file_dialog(app, "导入配置")
-        .add_filter("Rummage 配置", &["json"])
-        .pick_file(move |path| {
-            let _ = tx.send(path);
-        });
+    crate::file_dialog(
+        app,
+        crate::i18n::t("导入配置", "Import configuration", "Импорт конфигурации"),
+    )
+    .add_filter(
+        crate::i18n::t(
+            "Rummage 配置",
+            "Rummage configuration",
+            "Конфигурация Rummage",
+        ),
+        &["json"],
+    )
+    .pick_file(move |path| {
+        let _ = tx.send(path);
+    });
     let Some(file) = rx.await.ok().flatten() else {
         return Ok(None);
     };
@@ -224,12 +295,28 @@ async fn pick<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, ApiError
         log::warn!("无法读取所选文件的路径：{err}");
         error(
             ApiError::BAD_REQUEST,
-            "无法读取所选文件的路径，请重新选择。",
+            crate::i18n::t(
+                "无法读取所选文件的路径，请重新选择。",
+                "Could not read the selected file path. Choose the file again.",
+                "Не удалось прочитать путь к выбранному файлу. Выберите файл ещё раз.",
+            ),
         )
+        .with_reason("file.invalidPath")
     })?;
     tauri::async_runtime::spawn_blocking(move || read(&path))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("读取配置文件时出错：{err}")))?
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "读取配置文件时出错：{err}",
+                    "Could not read the configuration. {err}",
+                    "Не удалось прочитать конфигурацию. {err}"
+                ),
+            )
+            .with_reason("config.readFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })?
         .map(Some)
 }
 
@@ -247,14 +334,48 @@ pub async fn import_config<R: Runtime>(app: AppHandle<R>) -> Result<Option<Previ
     if !crate::android::storage::files_granted(&app).await {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "请先授予“所有文件访问”权限，再导入配置。",
-        ));
+            crate::i18n::t(
+                "请先授予“所有文件访问”权限，再导入配置。",
+                "Grant all files access before importing the configuration.",
+                "Перед импортом конфигурации разрешите доступ ко всем файлам.",
+            ),
+        )
+        .with_reason("android.storageRequired"));
     }
     let Some(text) = pick(&app).await? else {
         return Ok(None);
     };
     let mut cfg = config::parse(&text, std::env::consts::OS)
-        .map_err(|err| error(ApiError::BAD_REQUEST, err.to_string()))?;
+        .map_err(|err| {
+            use config::ConfigError;
+            let bad = |reason: &str, msg: &str| error(ApiError::BAD_REQUEST, msg).with_reason(reason);
+            match err {
+                ConfigError::NotConfig => bad(
+                    "config.invalid",
+                    crate::i18n::t("这不是 Rummage 的配置文件。", "This is not a Rummage configuration file.", "Выбранный файл не содержит конфигурацию Rummage."),
+                ),
+                ConfigError::TooNew => bad(
+                    "config.tooNew",
+                    crate::i18n::t(
+                        "这个配置文件来自更新版本的 Rummage，请先更新 Rummage 再导入。",
+                        "This configuration comes from a newer version. Update Rummage before importing it.",
+                        "Конфигурация создана в более новой версии. Обновите Rummage перед импортом.",
+                    ),
+                ),
+                ConfigError::Platform(os) => bad(
+                    "config.platform",
+                    &crate::i18n::localized!(
+                        "这是在 {os} 上导出的配置，只能导入 {os} 版 Rummage。",
+                        "This configuration was exported on {os} and can only be imported on {os}.",
+                        "Конфигурация экспортирована в {os}. Импорт возможен только в {os}.",
+                    ),
+                ).arg("platform", rummage_proto::ErrorArg::Str(os)),
+                ConfigError::Damaged => bad(
+                    "config.damaged",
+                    crate::i18n::t("配置文件已损坏，无法导入。", "The configuration file is damaged and cannot be imported.", "Файл конфигурации повреждён. Импорт невозможен."),
+                ),
+            }
+        })?;
     let current = current_params(&app).await?;
     cfg.params.retain(|k, v| current.get(k) != Some(v));
     let preview = Preview {
@@ -279,8 +400,13 @@ pub async fn apply_config<R: Runtime>(app: AppHandle<R>) -> Result<Outcome, ApiE
     let Some(cfg) = pending else {
         return Err(error(
             ApiError::BAD_REQUEST,
-            "没有待导入的配置，请重新选择文件。",
-        ));
+            crate::i18n::t(
+                "没有待导入的配置，请重新选择文件。",
+                "Choose a configuration file to import first.",
+                "Сначала выберите файл конфигурации для импорта.",
+            ),
+        )
+        .with_reason("config.noSelection"));
     };
     let mut warning = None;
     let mut dropped = cfg.dropped;
@@ -295,7 +421,7 @@ pub async fn apply_config<R: Runtime>(app: AppHandle<R>) -> Result<Outcome, ApiE
         .await
         {
             Ok(Reply::Done) => {}
-            Ok(Reply::DoneWithWarning { message }) => warning = Some(message),
+            Ok(note @ Reply::DoneWithWarning { .. }) => warning = Some(note),
             Ok(other) => return Err(unexpected(&other)),
             Err(err) if err.code == ApiError::BAD_REQUEST => {
                 log::warn!("导入配置时没能保存参数 {key}：{}", err.message);
@@ -319,7 +445,18 @@ pub async fn apply_config<R: Runtime>(app: AppHandle<R>) -> Result<Outcome, ApiE
         })
     })
     .await
-    .map_err(|err| error(ApiError::INTERNAL, format!("检查文件夹时出错：{err}")))?;
+    .map_err(|err| {
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::localized!(
+                "检查文件夹时出错：{err}",
+                "Could not check folders. {err}",
+                "Не удалось проверить папки. {err}"
+            ),
+        )
+        .with_reason("config.checkFolders")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })?;
     for f in add {
         let body = Request::AddRoot {
             path: f.path.clone(),

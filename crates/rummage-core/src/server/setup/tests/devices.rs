@@ -98,7 +98,8 @@ fn gpu_fallback_shown() {
     );
     assert!(st.blocked.is_empty());
     // 之后被屏蔽：仍指出它，重启后也不再使用；不在检测结果中，只列为被屏蔽的显卡
-    embed_selftest::blacklist_gpu(&cache, &report.candidates[1], "设备丢失。").unwrap();
+    embed_selftest::blacklist_gpu(&cache, &report.candidates[1], "设备丢失。", "deviceLost")
+        .unwrap();
     let st = setup(&state).selftest;
     assert_eq!(
         (st.selected, st.failed.as_deref()),
@@ -109,6 +110,7 @@ fn gpu_fallback_shown() {
         ["cpu", "gpu:GTX|"]
     );
     assert_eq!(st.blocked.len(), 1);
+    assert_eq!(st.blocked[0].reason_code.as_deref(), Some("deviceLost"));
     assert_eq!(
         (st.blocked[0].id.as_str(), st.blocked[0].reason.as_deref()),
         ("gpu:RTX|", Some("设备丢失。"))
@@ -159,9 +161,13 @@ fn gpu_fallback_shown() {
     assert!(unblock().unwrap_err().message.contains("检测正在进行"));
     *lock(&state.setup.selftest) = SelftestStatus::default();
     // 解除屏蔽：清掉它本次运行的停用；没有模型、检测没能开始时照样解除并说明原因；回到检测结果中，显示为未检测（结果过期）
-    let Ok(Reply::DoneWithWarning { message }) = unblock() else {
+    let Ok(Reply::DoneWithWarning {
+        message, reason, ..
+    }) = unblock()
+    else {
         panic!("没能当场重新检测时应说明原因");
     };
+    assert_eq!(reason.as_deref(), Some("device.modelRequired"));
     assert!(message.contains("请先下载或导入模型"), "{message}");
     let st = setup(&state).selftest;
     assert!(st.blocked.is_empty() && !st.running);
@@ -469,7 +475,8 @@ fn unblock_retests() {
     write_cache(dir.path(), 1, "RTX", SAME);
     let cache = cfg(dir.path()).selftest_cache;
     let report = embed_selftest::last_report(&cache).unwrap();
-    embed_selftest::blacklist_gpu(&cache, &report.candidates[2], "设备丢失。").unwrap();
+    embed_selftest::blacklist_gpu(&cache, &report.candidates[2], "设备丢失。", "deviceLost")
+        .unwrap();
     // 解除后立即开始检测，按手动检测对待（不标为自动发起）
     respond(
         &state,
@@ -491,20 +498,26 @@ fn unblock_retests() {
     // 不在系统中的显卡：照样解除，不当场重测，说明原因
     write_cache(dir.path(), 1, "RTX2", &["GTX", "RTX2"]);
     let report = embed_selftest::last_report(&cache).unwrap();
-    embed_selftest::blacklist_gpu(&cache, &report.candidates[1], "设备丢失。").unwrap();
-    let Ok(Reply::DoneWithWarning { message }) = respond(
+    embed_selftest::blacklist_gpu(&cache, &report.candidates[1], "设备丢失。", "deviceLost")
+        .unwrap();
+    let Ok(Reply::DoneWithWarning {
+        message, reason, ..
+    }) = respond(
         &state,
         Request::UnblockGpu {
             device: "gpu:RTX2|".into(),
             failed: false,
         },
-    ) else {
+    )
+    else {
         panic!("不在系统中时应说明原因");
     };
+    assert_eq!(reason.as_deref(), Some("device.absent"));
     assert!(message.contains("不在系统中"), "{message}");
     assert!(!lock(&state.setup.selftest).running);
     // 重测未通过的设备只删未通过记录：只有屏蔽记录时说明没有可清除的，屏蔽照旧
-    embed_selftest::blacklist_gpu(&cache, &report.candidates[1], "设备丢失。").unwrap();
+    embed_selftest::blacklist_gpu(&cache, &report.candidates[1], "设备丢失。", "deviceLost")
+        .unwrap();
     let err = respond(
         &state,
         Request::UnblockGpu {

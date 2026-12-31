@@ -24,7 +24,9 @@ use std::time::Instant;
 
 use rummage_core::client::Client;
 use rummage_core::{MAX_LINE, Stream, read_line, write_line};
-use rummage_proto::{ApiError, ClientMsg, CoreMsg, Event, Reply, Request, decode, encode};
+use rummage_proto::{
+    ApiError, ClientMsg, CoreMsg, Event, FileInfo, Reply, Request, decode, encode,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::io::{BufReader, ReadHalf};
@@ -36,12 +38,13 @@ use crate::{diagnostics, platform};
 
 /// 对应前端 `src/types.ts` 的 `CoreStatus`
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     Starting,
     Running,
     Restarting,
     Failed,
+    ProtocolMismatch,
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Reply, ApiError>>>>>;
@@ -114,12 +117,76 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, status: Status) {
     }
 }
 
-/// 与核心的连接断开（未连接）时的错误
-pub fn unavailable() -> ApiError {
-    ApiError {
-        code: ApiError::UNAVAILABLE.into(),
-        message: "后台服务未连接，请稍后再试。".into(),
+pub(crate) fn file_error(err: rummage_index::FsError) -> ApiError {
+    use rummage_index::FsError;
+    let (code, path, en, ru) = match &err {
+        FsError::Placeholder(path) => (
+            "file.cloudPlaceholder",
+            path,
+            "This file is only available in the cloud. Download it first.",
+            "Файл доступен только в облаке. Сначала скачайте его.",
+        ),
+        FsError::Unsupported { path, .. } => (
+            "file.unsupportedLocation",
+            path,
+            "This location is not supported. Choose a local file.",
+            "Это расположение не поддерживается. Выберите локальный файл.",
+        ),
+        FsError::Inaccessible(path) => (
+            "file.inaccessible",
+            path,
+            "Could not access this file. Check that it exists and can be opened.",
+            "Нет доступа к файлу. Убедитесь, что он существует и доступен для чтения.",
+        ),
+    };
+    error(
+        ApiError::BAD_REQUEST,
+        crate::i18n::t(&err.to_string(), en, ru),
+    )
+    .with_reason(code)
+    .arg("path", rummage_proto::ErrorArg::Str(path.clone()))
+}
+
+pub(crate) fn error(code: &str, message: impl Into<String>) -> ApiError {
+    ApiError::new(code, message)
+}
+
+/// 回复类型与请求不对应，只会在两端版本不一致时出现（握手已拦下）
+pub(crate) fn unexpected(reply: &Reply) -> ApiError {
+    log::error!("核心进程的回复与请求不对应：{reply:?}");
+    error(
+        ApiError::INTERNAL,
+        crate::i18n::t(
+            "后台服务的回复不正确，请重新启动 Rummage。",
+            "Invalid response from the background service. Restart Rummage.",
+            "Неверный ответ фоновой службы. Перезапустите Rummage.",
+        ),
+    )
+    .with_reason("core.invalidReply")
+}
+
+/// 只通过索引中的文件 ID 查询路径，供文件详情、预览与打开命令共用。
+pub(crate) async fn file_info<R: Runtime>(
+    app: &AppHandle<R>,
+    file_id: i64,
+) -> Result<FileInfo, ApiError> {
+    match request(app, Request::FileInfo { file_id }).await? {
+        Reply::File(info) => Ok(info),
+        other => Err(unexpected(&other)),
     }
+}
+
+/// 与核心的连接断开（未连接）时的错误
+fn unavailable() -> ApiError {
+    error(
+        ApiError::UNAVAILABLE,
+        crate::i18n::t(
+            "后台服务未连接，请稍后再试。",
+            "The background service is disconnected. Try again later.",
+            "Связь с фоновой службой потеряна. Повторите попытку позже.",
+        ),
+    )
+    .with_reason("core.disconnected")
 }
 
 /// 向核心发出请求并等待对应 id 的回复；连接断开时返回 `unavailable`
@@ -130,6 +197,9 @@ pub async fn request<R: Runtime>(app: &AppHandle<R>, body: Request) -> Result<Re
     let (tx, _guard) = {
         let link = core.link.lock().expect(LOCK);
         let Some(link) = link.as_ref() else {
+            if *core.status.lock().expect(LOCK) == Status::ProtocolMismatch {
+                return Err(ApiError::protocol_mismatch());
+            }
             return Err(unavailable());
         };
         link.pending.lock().expect(LOCK).insert(id, reply_tx);
@@ -153,7 +223,7 @@ pub async fn request<R: Runtime>(app: &AppHandle<R>, body: Request) -> Result<Re
 pub async fn done<R: Runtime>(app: &AppHandle<R>, body: Request) -> Result<(), ApiError> {
     match request(app, body).await? {
         Reply::Done => Ok(()),
-        other => Err(crate::search::unexpected(&other)),
+        other => Err(unexpected(&other)),
     }
 }
 
@@ -317,9 +387,9 @@ pub fn supervise<R: Runtime>(app: &AppHandle<R>) {
         // 在状态锁内报告失败并清掉标志：新的守护要先拿到这把锁才能报告 starting，不会被这里的 failed 覆盖；
         // 标志清掉后界面随即点“重试”就能重新进入守护
         let mut status = core.status.lock().expect(LOCK);
-        if failed {
-            *status = Status::Failed;
-            if let Err(err) = app.emit("core-status", Status::Failed) {
+        if let Some(failure) = failed {
+            *status = failure;
+            if let Err(err) = app.emit("core-status", failure) {
                 log::warn!("无法推送核心进程状态：{err}");
             }
         }
@@ -327,9 +397,9 @@ pub fn supervise<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// 守护循环（Android，见模块说明）；后台服务无法启动时返回是，界面退出（`stop`）时返回否
+/// 守护循环（Android，见模块说明）；后台服务无法启动时返回失败状态，界面退出（`stop`）时返回 None
 #[cfg(target_os = "android")]
-async fn run<R: Runtime>(app: &AppHandle<R>) -> bool {
+async fn run<R: Runtime>(app: &AppHandle<R>) -> Option<Status> {
     let Some(dir) = app
         .state::<crate::data::DataDir>()
         .dir()
@@ -337,35 +407,35 @@ async fn run<R: Runtime>(app: &AppHandle<R>) -> bool {
         .map(PathBuf::from)
     else {
         log::error!("数据目录不可用，无法启动后台服务。");
-        return true;
+        return Some(Status::Failed);
     };
     let state = match crate::android::engine(&dir).await {
         Ok(state) => state,
         Err(err) => {
             log::error!("无法启动后台服务：{err}");
-            return true;
+            return Some(Status::Failed);
         }
     };
     let stopping = || app.state::<Core>().stopping.load(Ordering::Relaxed);
     loop {
         if stopping() {
-            return false;
+            return None;
         }
         match rummage_core::client::connect_local(&state).await {
             Ok(client) => session(app, client).await,
             Err(err) => log::warn!("后台服务连接失败：{err}"),
         }
         if stopping() {
-            return false;
+            return None;
         }
         set_status(app, Status::Restarting);
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
-/// 守护循环；无法启动、停止重启时返回是，界面退出（`stop`）时返回否
+/// 守护循环；无法启动、停止重启时返回失败状态，界面退出（`stop`）时返回 None
 #[cfg(not(target_os = "android"))]
-async fn run<R: Runtime>(app: &AppHandle<R>) -> bool {
+async fn run<R: Runtime>(app: &AppHandle<R>) -> Option<Status> {
     let Some(dir) = app
         .state::<crate::data::DataDir>()
         .dir()
@@ -373,13 +443,13 @@ async fn run<R: Runtime>(app: &AppHandle<R>) -> bool {
         .map(PathBuf::from)
     else {
         log::error!("数据目录不可用，无法启动核心进程。");
-        return true;
+        return Some(Status::Failed);
     };
     let exe = match std::env::current_exe() {
         Ok(exe) => exe.with_file_name(format!("rummage-core{}", std::env::consts::EXE_SUFFIX)),
         Err(err) => {
             log::error!("无法确定核心进程的位置：{err}");
-            return true;
+            return Some(Status::Failed);
         }
     };
     // 自己拉起且尚未确认退出的核心
@@ -388,14 +458,20 @@ async fn run<R: Runtime>(app: &AppHandle<R>) -> bool {
     let stopping = || app.state::<Core>().stopping.load(Ordering::Relaxed);
     loop {
         if stopping() {
-            return false;
+            return None;
         }
         match rummage_core::client::connect_or_start(&dir, &exe, &mut own).await {
             Ok(client) => session(app, client).await,
+            Err(rummage_core::client::ConnectError::Rejected(err))
+                if err.code == ApiError::PROTOCOL_MISMATCH =>
+            {
+                log::error!("{}", err.message);
+                return Some(Status::ProtocolMismatch);
+            }
             Err(err) => log::warn!("核心进程连接失败：{err}"),
         }
         if stopping() {
-            return false;
+            return None;
         }
         // 自己拉起的核心断开时通常已经退出，等它的退出记录写完再重启，也避免重复拉起
         if let Some(exit) = own.as_mut()
@@ -415,7 +491,7 @@ async fn run<R: Runtime>(app: &AppHandle<R>) -> bool {
         }
         if failures.len() >= 5 {
             log::error!("核心进程 60 秒内 5 次连接或启动失败，停止重启。");
-            return true;
+            return Some(Status::Failed);
         }
         set_status(app, Status::Restarting);
         tokio::time::sleep(Duration::from_secs(1)).await;

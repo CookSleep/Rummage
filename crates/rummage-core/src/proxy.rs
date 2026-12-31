@@ -66,7 +66,7 @@ pub fn load(db: &Db) -> Result<ProxySetting, DbError> {
 /// 校验并保存设置，返回保存后的设置（地址已规范化）。地址不合法时不保存，错误为给用户看的整句
 pub fn save(db: &Db, setting: ProxySetting) -> Result<ProxySetting, SaveError> {
     let url = match setting.mode {
-        ProxyMode::Custom => parse(&setting.url).map_err(SaveError::Invalid)?.0,
+        ProxyMode::Custom => parse(&setting.url)?.0,
         // 其他模式只记住地址文本，切回自定义时再校验
         _ => setting.url.trim().to_string(),
     };
@@ -81,41 +81,52 @@ pub fn save(db: &Db, setting: ProxySetting) -> Result<ProxySetting, SaveError> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
-    #[error("{0}")]
-    Invalid(String),
+    #[error("{message}")]
+    Invalid {
+        reason: &'static str,
+        message: String,
+    },
     #[error(transparent)]
     Db(#[from] DbError),
 }
 
 /// 校验自定义代理地址，返回规范化后保存的文本和解析结果。
 /// 只接受 HTTP 代理，可以省略 http://；必须带主机和端口，可以带用户名和密码，不能带路径
-pub fn parse(input: &str) -> Result<(String, Url), String> {
+pub fn parse(input: &str) -> Result<(String, Url), SaveError> {
+    let invalid = |reason, message| SaveError::Invalid { reason, message };
     let text = input.trim().trim_end_matches('/');
     if text.is_empty() {
-        return Err("请填写代理地址。".into());
+        return Err(invalid("proxy.empty", "请填写代理地址。".into()));
     }
     let text = match text.split_once("://") {
         None => format!("http://{text}"),
         Some((scheme, _)) if scheme.eq_ignore_ascii_case("http") => text.to_string(),
         Some((scheme, _)) if scheme.to_ascii_lowercase().starts_with("socks") => {
-            return Err(SOCKS.into());
+            return Err(invalid("proxy.socks", SOCKS.into()));
         }
         Some(_) => {
-            return Err(format!(
-                "只支持 HTTP 代理，地址需以 http:// 开头，{EXAMPLE}。"
+            return Err(invalid(
+                "proxy.scheme",
+                format!("只支持 HTTP 代理，地址需以 http:// 开头，{EXAMPLE}。"),
             ));
         }
     };
     let url = Url::parse(&text).map_err(|_| {
-        let hint = if text.contains('@') {
-            "。用户名或密码含特殊字符时请使用百分号编码"
+        let (reason, hint) = if text.contains('@') {
+            (
+                "proxy.credentials",
+                "。用户名或密码含特殊字符时请使用百分号编码",
+            )
         } else {
-            ""
+            ("proxy.invalid", "")
         };
-        format!("代理地址格式不正确，{EXAMPLE}{hint}。")
+        invalid(reason, format!("代理地址格式不正确，{EXAMPLE}{hint}。"))
     })?;
     if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
-        return Err(format!("代理地址只需填写主机和端口，{EXAMPLE}。"));
+        return Err(invalid(
+            "proxy.hostOnly",
+            format!("代理地址只需填写主机和端口，{EXAMPLE}。"),
+        ));
     }
     // Url 会省略默认端口 80，从原文判断是否写了端口；IPv6 地址形如 [::1]:7890
     let authority = text["http://".len()..]
@@ -130,7 +141,10 @@ pub fn parse(input: &str) -> Result<(String, Url), String> {
         .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
         && url.port() != Some(0);
     if !has_port {
-        return Err(format!("代理地址需包含端口，{EXAMPLE}。"));
+        return Err(invalid(
+            "proxy.port",
+            format!("代理地址需包含端口，{EXAMPLE}。"),
+        ));
     }
     Ok((text, url))
 }
@@ -155,7 +169,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_proxy() {
-        let err = |input: &str| parse(input).unwrap_err();
+        let err = |input: &str| parse(input).unwrap_err().to_string();
         assert_eq!(err(" "), "请填写代理地址。");
         assert_eq!(err("socks5://127.0.0.1:7891"), SOCKS);
         assert_eq!(err("SOCKS5H://127.0.0.1:7891"), SOCKS);
@@ -210,7 +224,13 @@ mod tests {
             mode: ProxyMode::Custom,
             url: "socks5://x:1".into(),
         };
-        assert!(matches!(save(&db, bad), Err(SaveError::Invalid(_))));
+        assert!(matches!(
+            save(&db, bad),
+            Err(SaveError::Invalid {
+                reason: "proxy.socks",
+                ..
+            })
+        ));
         assert_eq!(load(&db).unwrap(), saved);
         // 切换模式时保留地址文本
         let none = save(

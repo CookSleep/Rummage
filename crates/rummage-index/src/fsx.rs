@@ -21,7 +21,7 @@ pub(crate) const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 const FILE_SYSTEMS: &[&str] = &["NTFS", "ReFS", "exFAT", "FAT32", "FAT"];
 
 /// 消息都是能直接展示给用户的中文整句
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FsError {
     #[error("\"{0}\" 仅在云端，尚未下载到本机，不能读取内容。")]
     Placeholder(String),

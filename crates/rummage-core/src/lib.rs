@@ -437,7 +437,7 @@ mod pipe_tests {
             .unwrap()
             .unwrap();
         let reply: Result<Welcome, ApiError> = decode(&line).unwrap();
-        assert_eq!(reply.unwrap_err().code, ApiError::PROTOCOL_MISMATCH);
+        assert_eq!(reply.unwrap_err(), ApiError::protocol_mismatch());
         // 回复后断开
         assert!(!matches!(
             read_line(&mut rd, &mut buf, MAX_LINE).await,

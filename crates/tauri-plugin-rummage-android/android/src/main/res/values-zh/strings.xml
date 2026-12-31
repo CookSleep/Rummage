@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rummage_channel_indexing">建立索引</string>
+    <string name="rummage_channel_notices">提示</string>
+    <string name="rummage_indexing">正在建立索引</string>
+    <string name="rummage_progress">已完成 %1$d / 共 %2$d</string>
+    <string name="rummage_paused">已暂停建立索引</string>
+    <string name="rummage_screen_on">屏幕亮着，已暂停</string>
+    <string name="rummage_hot">手机温度过高，已暂停</string>
+    <string name="rummage_quota">系统限制应用每天在后台最多运行 6 小时。打开 Rummage 即可继续建立索引。</string>
+    <string name="rummage_charging">已接上电源</string>
+    <string name="rummage_open_to_resume">打开 Rummage 即可继续建立索引</string>
+    <string name="rummage_install_no_confirmation">系统没有提供安装确认界面。</string>
+    <string name="rummage_install_confirmation_failed">无法打开系统的安装确认界面。</string>
+    <string name="rummage_unsupported_folder">文件夹不在手机存储或存储卡中：%1$s</string>
+    <string name="rummage_write_failed">无法写入 %1$s</string>
+    <string name="rummage_create_folder_failed">无法创建文件夹 %1$s</string>
+    <string name="rummage_open_failed">无法打开 %1$s</string>
+</resources>

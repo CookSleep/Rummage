@@ -30,6 +30,11 @@ pub(super) fn list(
                 path: f.path.to_string_lossy().into_owned(),
                 kind: f.kind,
                 reason: f.reason,
+                reason_code: f.reason_code,
+                reason_args: f
+                    .reason_args
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default(),
                 failed_at: f.failed_at,
                 retryable: f.retryable,
             })
@@ -94,7 +99,8 @@ mod tests {
                     let job = db.claim_job(true, true, true).unwrap().unwrap();
                     let out = Outcome::Failed {
                         quick_hash: Some(vec![hash]),
-                        error: "无法读取此文件。".into(),
+                        error: rummage_index::Failure::new("fileTooLarge", "文件过大。")
+                            .with_args(serde_json::json!({"key": "max_doc_mb"})),
                     };
                     db.apply(&[(job, out)]).unwrap();
                 }
@@ -113,7 +119,21 @@ mod tests {
         };
         let (files, total, retryable) = list(None, 10);
         assert_eq!((files.len(), total, retryable), (2, 2, 2));
-        assert_eq!(files[0].reason.as_deref(), Some("无法读取此文件。"));
+        assert_eq!(files[0].reason_code.as_deref(), Some("fileTooLarge"));
+        assert_eq!(files[0].reason.as_deref(), Some("文件过大。"));
+        assert_eq!(
+            files[0].reason_args["key"],
+            rummage_proto::ErrorArg::Str("max_doc_mb".into())
+        );
+        let Ok(Reply::File(info)) = ask(Request::FileInfo {
+            file_id: files[0].file_id,
+        }) else {
+            panic!("应返回文件详情");
+        };
+        let job = info.job.unwrap();
+        assert_eq!(job.reason_code, files[0].reason_code);
+        assert_eq!(job.reason_args, files[0].reason_args);
+        assert_eq!(job.last_error, files[0].reason);
         assert!(files[0].path.ends_with(&files[0].name) && files[0].retryable);
         // 游标分页
         let cursor = FailedCursor {

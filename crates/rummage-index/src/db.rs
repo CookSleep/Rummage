@@ -187,6 +187,11 @@ CREATE TABLE folder_filter (
   checked INTEGER NOT NULL,
   PRIMARY KEY (root_id, rel)
 );
+", "
+ALTER TABLE jobs ADD COLUMN error_code TEXT;
+ALTER TABLE jobs ADD COLUMN error_args TEXT;
+ALTER TABLE blacklist ADD COLUMN reason_code TEXT;
+ALTER TABLE blacklist ADD COLUMN reason_args TEXT;
 "];
 
 /// 消息都是能直接展示给用户的中文整句；原始错误在构造时写日志

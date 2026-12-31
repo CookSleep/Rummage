@@ -1,7 +1,7 @@
 //! Android 上的后台建立索引：前台服务的启停、进度通知、后台额度与电池优化白名单
 //! （Kotlin 部分见 crates/tauri-plugin-rummage-android 的 `IndexService`）。
 //! - 启停：按后台服务的 `IndexProgress` 事件决定（`wanted`）。有作业要处理且没有暂停时运行；因亮屏、过热暂停时
-//!   也保持运行，通知改为显示暂停原因（`note`，文字与界面的索引提示一致）：这两种暂停很快会在应用留在后台时自行解除，
+//!   也保持运行，通知改为显示暂停原因（`pause`，由插件按通知语言显示）：这两种暂停很快会在应用留在后台时自行解除，
 //!   而 Android 12 起应用在后台不能再启动前台服务。其余情况停止服务。
 //! - 因未接电源或低电量暂停时（`waits_for_power`）可能要等到夜里，服务保持运行会白白耗掉后台额度，因此停止服务，改为安排
 //!   按充电条件运行的作业（Kotlin 侧的 `PowerJob`）。作业运行时报告 `charging`，这里清除 `blocked`：此时进程未被冻结，
@@ -29,12 +29,26 @@ use {
     tokio::sync::mpsc,
 };
 
-/// 暂停期间保持服务运行的原因在通知中的文字，与界面的索引提示（`src/components/IndexHint.tsx`）一致；其他原因为空
-pub fn note(p: PauseReason) -> Option<&'static str> {
-    match p {
-        PauseReason::ScreenOn => Some("屏幕亮着，已暂停"),
-        PauseReason::Hot => Some("手机温度过高，已暂停"),
-        _ => None,
+/// 暂停期间仍需保持前台服务运行的原因。
+enum NotificationPause {
+    ScreenOn,
+    Hot,
+}
+
+impl NotificationPause {
+    fn from_reason(reason: PauseReason) -> Option<Self> {
+        match reason {
+            PauseReason::ScreenOn => Some(Self::ScreenOn),
+            PauseReason::Hot => Some(Self::Hot),
+            _ => None,
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::ScreenOn => "screen_on",
+            Self::Hot => "hot",
+        }
     }
 }
 
@@ -58,8 +72,7 @@ fn waiting(s: &IndexStatus) -> bool {
 pub fn wanted(s: &IndexStatus) -> bool {
     match s.paused {
         None => s.state == IndexState::Running,
-        Some(p) if note(p).is_some() => waiting(s),
-        Some(_) => false,
+        Some(p) => NotificationPause::from_reason(p).is_some() && waiting(s),
     }
 }
 
@@ -117,13 +130,16 @@ async fn sync<R: Runtime>(plugin: &Android<R>, svc: &mut Service) {
         }
     }
     let want = wanted(s);
-    let text = s.paused.and_then(note);
+    let pause = s
+        .paused
+        .and_then(NotificationPause::from_reason)
+        .map(NotificationPause::code);
     let (done, total) = shown(s);
     if want && !svc.running {
         if svc.blocked {
             return;
         }
-        match plugin.start_service(done, total, text).await {
+        match plugin.start_service(done, total, pause).await {
             Ok(true) => svc.running = true,
             Ok(false) => {
                 log::warn!("系统不允许在后台启动建立索引的前台服务，应用回到前台后再启动");
@@ -144,7 +160,7 @@ async fn sync<R: Runtime>(plugin: &Android<R>, svc: &mut Service) {
         return;
     }
     if svc.running
-        && let Err(err) = plugin.update_service(done, total, text).await
+        && let Err(err) = plugin.update_service(done, total, pause).await
     {
         log::warn!("无法更新建立索引的通知：{err}");
     }
@@ -227,7 +243,15 @@ pub async fn battery_unrestricted<R: Runtime>(app: AppHandle<R>) -> Result<bool,
         .await
         .map_err(|err| {
             log::warn!("无法读取电池优化设置：{err}");
-            crate::search::error(ApiError::INTERNAL, "无法读取电池优化设置，请重试。")
+            crate::core::error(
+                ApiError::INTERNAL,
+                crate::i18n::t(
+                    "无法读取电池优化设置，请重试。",
+                    "Could not read battery optimization settings. Try again.",
+                    "Не удалось прочитать настройки энергосбережения. Повторите попытку.",
+                ),
+            )
+            .with_reason("android.batteryCheck")
         })
 }
 
@@ -240,10 +264,15 @@ pub async fn request_battery_unrestricted<R: Runtime>(app: AppHandle<R>) -> Resu
         .await
         .map_err(|err| {
             log::warn!("无法打开电池优化设置：{err}");
-            crate::search::error(
+            crate::core::error(
                 ApiError::INTERNAL,
-                "无法打开电池优化设置，请在系统设置中允许 Rummage 不受电池优化限制。",
+                crate::i18n::t(
+                    "无法打开电池优化设置，请在系统设置中允许 Rummage 不受电池优化限制。",
+                    "Open system settings and disable battery optimization for Rummage.",
+                    "Откройте настройки системы и отключите оптимизацию расхода заряда для Rummage.",
+                ),
             )
+            .with_reason("android.batterySettings")
         })
 }
 
@@ -256,10 +285,15 @@ pub async fn open_app_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiE
         .await
         .map_err(|err| {
             log::warn!("无法打开应用信息：{err}");
-            crate::search::error(
+            crate::core::error(
                 ApiError::INTERNAL,
-                "无法打开应用信息，请在系统设置的应用列表中找到 Rummage。",
+                crate::i18n::t(
+                    "无法打开应用信息，请在系统设置的应用列表中找到 Rummage。",
+                    "Find Rummage in the apps list in system settings.",
+                    "Найдите Rummage в списке приложений в настройках системы.",
+                ),
             )
+            .with_reason("android.appSettings")
         })
 }
 
@@ -281,6 +315,8 @@ mod tests {
             by_kind: BTreeMap::new(),
             backend: None,
             error: None,
+            error_reason: None,
+            error_args: Default::default(),
             eta_s: None,
             rebuild: None,
             round: None,
@@ -300,8 +336,11 @@ mod tests {
 
     #[test]
     fn keeps_running_through_transient_pauses() {
-        for p in [PauseReason::ScreenOn, PauseReason::Hot] {
-            assert!(note(p).is_some(), "{p:?}");
+        for (p, code) in [
+            (PauseReason::ScreenOn, "screen_on"),
+            (PauseReason::Hot, "hot"),
+        ] {
+            assert_eq!(NotificationPause::from_reason(p).unwrap().code(), code);
             assert!(wanted(&status(IndexState::Idle, Some(p), 3)), "{p:?}");
             assert!(wanted(&status(IndexState::Running, Some(p), 3)), "{p:?}");
             assert!(!wanted(&status(IndexState::Idle, Some(p), 0)), "{p:?}");
@@ -320,7 +359,7 @@ mod tests {
             PauseReason::Quota,
             PauseReason::Fullscreen,
         ] {
-            assert!(note(p).is_none(), "{p:?}");
+            assert!(NotificationPause::from_reason(p).is_none(), "{p:?}");
             assert!(!wanted(&status(IndexState::Running, Some(p), 3)), "{p:?}");
         }
     }

@@ -1,5 +1,6 @@
 //! 首次使用引导用到的消息内容：引导状态、模型下载与导入、网络代理、设备自检和索引预估。
 //! 请求、回复与事件的枚举项在 `lib.rs` 中，这里只放它们携带的类型。前端的对应类型在 `src/types.ts`。
+use crate::ErrorArgs;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,10 @@ pub struct ModelTask {
     pub speed: Option<u64>,
     /// 失败原因或完成说明，中文整句
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub args: ErrorArgs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +133,8 @@ pub struct DeviceResult {
     pub status: DeviceStatus,
     /// 未通过或被跳过的原因，中文整句
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
     /// 黄金样本单条耗时的中位数（毫秒）
     pub text_ms: Option<f64>,
     pub image_ms: Option<f64>,
@@ -177,6 +184,8 @@ pub struct BlockedGpu {
     pub pci_id: Option<String>,
     /// 核心记下的屏蔽原因，中文整句；没有时为空
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
 }
 
 /// 设备自检的状态
@@ -188,12 +197,16 @@ pub struct SelftestStatus {
     pub preferred: String,
     /// 选择的显卡目前不能使用（没有通过最近一次检测、已被屏蔽、本次运行中停用或已拔出），已按自动选择时的原因，中文整句
     pub preferred_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_error_code: Option<String>,
     /// 最近一次检测的结果；检测中为本次的进度。没有检测过时为空；不含已屏蔽的显卡（见 `blocked`）
     pub devices: Vec<DeviceResult>,
     /// 实际使用的设备在 `devices` 中的位置（已按用户的选择）
     pub selected: Option<usize>,
     /// 检测本身无法进行的原因（模型缺失、黄金样本无效等），中文整句
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
     /// 结果已过期（显卡有增减或更换、运行库或模型变化、需要图片与音视频模型而上次没测），核心会在后台自动重新检测
     pub stale: bool,
     /// 最近一次检测是核心在结果过期时自动发起的（检测中时界面据此说明正在用 CPU 建立索引）
@@ -336,11 +349,15 @@ mod tests {
                 done: 10,
                 total: 20,
                 speed: Some(5),
+                reason: None,
+                args: Default::default(),
                 message: None,
             }),
             selftest: SelftestStatus {
                 running: true,
                 preferred: AUTO_DEVICE.into(),
+                reason_code: None,
+                preferred_error_code: None,
                 preferred_error: None,
                 devices: vec![DeviceResult {
                     id: "gpu:RTX|0000:01:00.0".into(),
@@ -348,6 +365,7 @@ mod tests {
                     pci_id: Some("0000:01:00.0".into()),
                     name: "RTX".into(),
                     status: DeviceStatus::Testing,
+                    reason_code: None,
                     reason: None,
                     text_ms: Some(7.0),
                     image_ms: None,
@@ -375,6 +393,7 @@ mod tests {
                     id: "gpu:RTX|0000:01:00.0".into(),
                     name: "RTX".into(),
                     pci_id: Some("0000:01:00.0".into()),
+                    reason_code: None,
                     reason: None,
                 }],
             },

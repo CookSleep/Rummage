@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rummage_channel_indexing">Indexing</string>
+    <string name="rummage_channel_notices">Notices</string>
+    <string name="rummage_indexing">Indexing files</string>
+    <string name="rummage_progress">%1$d of %2$d complete</string>
+    <string name="rummage_paused">Indexing paused</string>
+    <string name="rummage_screen_on">Indexing will resume when the screen turns off</string>
+    <string name="rummage_hot">Indexing will resume when the phone cools down</string>
+    <string name="rummage_quota">Android limits background work to 6 hours a day. Open Rummage to continue indexing.</string>
+    <string name="rummage_charging">Power connected</string>
+    <string name="rummage_open_to_resume">Open Rummage to resume indexing</string>
+    <string name="rummage_install_no_confirmation">The system did not provide an installation confirmation screen.</string>
+    <string name="rummage_install_confirmation_failed">Could not open the installation confirmation screen.</string>
+    <string name="rummage_unsupported_folder">This folder is outside phone storage and the SD card: %1$s</string>
+    <string name="rummage_write_failed">Could not write to %1$s</string>
+    <string name="rummage_create_folder_failed">Could not create the folder %1$s</string>
+    <string name="rummage_open_failed">Could not open %1$s</string>
+</resources>

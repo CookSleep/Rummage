@@ -38,7 +38,7 @@ fn locate_does_not_migrate() {
 fn resolves_pointer() {
     let (root, data) = base_with_data();
     let base = root.path();
-    assert_eq!(resolve(base, &none()).unwrap(), data);
+    assert_eq!(resolve(crate::Language::ZhCn, base, &none()).unwrap(), data);
     let other = tempfile::tempdir().unwrap();
     let other = other.path().join("其他 位置");
     fs::create_dir_all(&other).unwrap();
@@ -47,27 +47,44 @@ fn resolves_pointer() {
         format!("\u{feff}{}\r\n", other.display()),
     )
     .unwrap();
-    assert_eq!(resolve(base, &none()).unwrap(), other);
+    assert_eq!(
+        resolve(crate::Language::ZhCn, base, &none()).unwrap(),
+        other
+    );
     // 指向的目录不存在
     let missing = other.join("missing");
     fs::write(base.join(POINTER), missing.display().to_string()).unwrap();
-    assert!(matches!(resolve(base, &none()), Err(Error::Missing(dir)) if dir == missing));
+    assert!(
+        matches!(resolve(crate::Language::ZhCn,base, &none()), Err(Error::Missing(dir)) if dir == missing)
+    );
     // 损坏（相对路径、空文件、乱码、非 UTF-8）
     for text in ["relative\\dir", "", "\u{fffd}\u{fffd}"] {
         fs::write(base.join(POINTER), text).unwrap();
         assert!(
-            matches!(resolve(base, &none()), Err(Error::Invalid { .. })),
+            matches!(
+                resolve(crate::Language::ZhCn, base, &none()),
+                Err(Error::Invalid {
+                    kind: InvalidPath::Pointer,
+                    ..
+                })
+            ),
             "{text}"
         );
     }
     fs::write(base.join(POINTER), [0xff, 0xfe, 0x00]).unwrap();
-    assert!(matches!(resolve(base, &none()), Err(Error::Invalid { .. })));
+    assert!(matches!(
+        resolve(crate::Language::ZhCn, base, &none()),
+        Err(Error::Invalid {
+            kind: InvalidPath::Pointer,
+            ..
+        })
+    ));
     // 指向安装目录中的其他位置、或云同步文件夹：不合规
     let inside = base.join("inside");
     fs::create_dir_all(&inside).unwrap();
     fs::write(base.join(POINTER), inside.display().to_string()).unwrap();
     assert!(
-        matches!(resolve(base, &none()), Err(Error::Invalid { reason, .. }) if reason.contains(IN_INSTALL))
+        matches!(resolve(crate::Language::ZhCn,base, &none()), Err(Error::Invalid { reason, kind: InvalidPath::DataDir, .. }) if reason.contains(IN_INSTALL))
     );
     fs::write(base.join(POINTER), other.display().to_string()).unwrap();
     let cloud = SystemDirs {
@@ -75,7 +92,7 @@ fn resolves_pointer() {
         ..SystemDirs::default()
     };
     assert!(
-        matches!(resolve(base, &cloud), Err(Error::Invalid { reason, .. }) if reason.contains(CLOUD))
+        matches!(resolve(crate::Language::ZhCn,base, &cloud), Err(Error::Invalid { reason, kind: InvalidPath::DataDir, .. }) if reason.contains(CLOUD))
     );
 }
 
@@ -90,31 +107,46 @@ fn startup_falls_back_when_missing() {
     let text = missing.display().to_string();
     fs::write(base.join(POINTER), &text).unwrap();
 
-    let (dir, notices) = startup(base, &none(), None);
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), None);
     assert!(matches!(dir, Err(Error::Missing(dir)) if dir == missing));
     assert!(notices.is_empty());
     assert_eq!(fs::read_to_string(base.join(POINTER)).unwrap(), text);
 
-    let (dir, notices) = startup(base, &none(), Some(Fallback::Skip));
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), Some(Fallback::Skip));
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "本次使用默认数据目录");
     assert!(notices[0].message.contains("重新连接存储设备后"));
     assert_eq!(fs::read_to_string(base.join(POINTER)).unwrap(), text);
 
-    let (dir, notices) = startup(base, &none(), Some(Fallback::UseDefault));
+    let (dir, notices) = startup(
+        crate::Language::ZhCn,
+        base,
+        &none(),
+        Some(Fallback::UseDefault),
+    );
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].title, "已改用默认数据目录");
     assert_eq!(notices[0].paths[0], ("原数据目录".into(), text.clone()));
     assert!(!base.join(POINTER).exists());
     // 之后正常启动即使用默认目录
-    assert_eq!(startup(base, &none(), None).0.unwrap(), data);
+    assert_eq!(
+        startup(crate::Language::ZhCn, base, &none(), None)
+            .0
+            .unwrap(),
+        data
+    );
 
     // 确认期间设备重新连上：仍按用户的选择删除指向文件，改用默认目录
     fs::create_dir_all(&missing).unwrap();
     fs::write(base.join(POINTER), &text).unwrap();
-    let (dir, notices) = startup(base, &none(), Some(Fallback::UseDefault));
+    let (dir, notices) = startup(
+        crate::Language::ZhCn,
+        base,
+        &none(),
+        Some(Fallback::UseDefault),
+    );
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices[0].title, "已改用默认数据目录");
     assert!(!base.join(POINTER).exists());
@@ -127,10 +159,10 @@ fn startup_hides_empty_recorded_dir() {
     let base = root.path();
     fs::create_dir_all(base.join(POINTER)).unwrap();
     assert!(matches!(
-        startup(base, &none(), None).0,
+        startup(crate::Language::ZhCn, base, &none(), None).0,
         Err(Error::Invalid { .. })
     ));
-    let (dir, notices) = startup(base, &none(), Some(Fallback::Skip));
+    let (dir, notices) = startup(crate::Language::ZhCn, base, &none(), Some(Fallback::Skip));
     assert_eq!(dir.unwrap(), data);
     assert_eq!(notices[0].paths.len(), 1);
     assert_eq!(notices[0].paths[0].0, "默认目录");
@@ -181,7 +213,10 @@ fn pointer_omits_drive_on_same_disk() {
         written.starts_with('\\') && !written.starts_with(r"\\"),
         "{written}"
     );
-    assert_eq!(resolve(root.path(), &none()).unwrap(), new);
+    assert_eq!(
+        resolve(crate::Language::ZhCn, root.path(), &none()).unwrap(),
+        new
+    );
     // 改回默认位置时删除指向文件
     write_pointer(root.path(), None).unwrap();
     assert!(!root.path().join(POINTER).exists());
@@ -207,6 +242,7 @@ fn rejects_network_locations() {
     let (root, data) = base_with_data();
     assert_eq!(
         check_target(
+            crate::Language::ZhCn,
             Path::new(r"\\server\share\rummage"),
             &data,
             root.path(),
@@ -218,7 +254,7 @@ fn rejects_network_locations() {
     );
     fs::write(root.path().join(POINTER), r"\\server\share\rummage").unwrap();
     assert!(matches!(
-        resolve(root.path(), &none()),
+        resolve(crate::Language::ZhCn, root.path(), &none()),
         Err(Error::Invalid { .. })
     ));
 }
@@ -229,7 +265,9 @@ fn checks_target_rules() {
     let base = root.path();
     let outside = tempfile::tempdir().unwrap();
     let new = outside.path().join("新数据");
-    let check = |to: &Path, current: &Path| check_target(to, current, base, &none(), &[]);
+    let check = |to: &Path, current: &Path| {
+        check_target(crate::Language::ZhCn, to, current, base, &none(), &[])
+    };
     assert_eq!(check(&new, &data), Ok(()));
     fs::create_dir_all(&new).unwrap();
     assert_eq!(check(&new, &data), Ok(()));
@@ -250,15 +288,32 @@ fn checks_target_rules() {
     let indexed = [outside.path().join("资料")];
     let inside = indexed[0].join("数据");
     assert_eq!(
-        check_target(&inside, &data, base, &none(), &indexed).unwrap_err(),
-        INDEXED
-    );
-    assert_eq!(
-        check_target(&indexed[0], &data, base, &none(), &indexed).unwrap_err(),
+        check_target(
+            crate::Language::ZhCn,
+            &inside,
+            &data,
+            base,
+            &none(),
+            &indexed
+        )
+        .unwrap_err(),
         INDEXED
     );
     assert_eq!(
         check_target(
+            crate::Language::ZhCn,
+            &indexed[0],
+            &data,
+            base,
+            &none(),
+            &indexed
+        )
+        .unwrap_err(),
+        INDEXED
+    );
+    assert_eq!(
+        check_target(
+            crate::Language::ZhCn,
             &outside.path().join("资料2"),
             &data,
             base,
@@ -333,4 +388,48 @@ fn writes_atomically() {
     write_atomic(&dir.path().join("p"), "abc").unwrap();
     assert_eq!(fs::read_to_string(dir.path().join("p")).unwrap(), "abc");
     assert!(!dir.path().join("p.tmp").exists());
+}
+
+#[test]
+fn localized_data_folder_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let missing = base.join("missing");
+    write_pointer(base, Some(missing.to_str().unwrap())).unwrap();
+    let (_, notices) = startup(Language::En, base, &none(), Some(Fallback::Skip));
+    assert_eq!(
+        notices[0].title,
+        "Using the default data folder for this session"
+    );
+    assert!(notices[0].message.is_ascii());
+    let (_, notices) = startup(Language::Ru, base, &none(), Some(Fallback::Skip));
+    assert_eq!(
+        notices[0].title,
+        "До конца сеанса используется папка данных по умолчанию"
+    );
+    assert!(notices[0].message.contains("Подключите накопитель"));
+    assert_eq!(
+        check_target(
+            Language::Ru,
+            Path::new("relative"),
+            base,
+            base,
+            &none(),
+            &[]
+        )
+        .unwrap_err(),
+        "Выберите папку."
+    );
+    assert_eq!(
+        check_target(
+            Language::En,
+            Path::new("relative"),
+            base,
+            base,
+            &none(),
+            &[]
+        )
+        .unwrap_err(),
+        "Choose a folder."
+    );
 }

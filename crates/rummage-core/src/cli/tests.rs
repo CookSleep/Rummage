@@ -13,7 +13,7 @@ use super::output::*;
 use super::*;
 
 fn args(cmd: &str, list: &[&str]) -> Result<Args, String> {
-    parse(cmd, list.iter().map(OsString::from))
+    parse(Language::ZhCn, cmd, list.iter().map(OsString::from))
 }
 
 fn search(list: &[&str]) -> SearchArgs {
@@ -254,7 +254,7 @@ fn search_text_output() {
     r.partial = true;
     r.weak_omitted = 5;
     assert_eq!(
-        search_text(&r),
+        search_text(Language::ZhCn, &r),
         r"索引尚未完成，结果可能不完整。
 找到 2 个结果：
 
@@ -276,21 +276,21 @@ fn search_text_output() {
     empty.unavailable = Some(SemanticUnavailable::NoMmproj);
     empty.image = true;
     assert_eq!(
-        search_text(&empty),
+        search_text(Language::ZhCn, &empty),
         "尚未下载图片与音视频模型，无法以图搜图。可在 Rummage 的 设置 → 模型 中下载或导入。\n没有找到相关的文件。"
     );
     empty.unavailable = Some(SemanticUnavailable::NoModel);
     empty.image = false;
     assert_eq!(
-        search_text(&empty),
+        search_text(Language::ZhCn, &empty),
         "尚未下载文字模型，只显示文件名或正文中含有搜索词的结果。可在 Rummage 的 设置 → 模型 中下载或导入。\n没有找到相关的文件。"
     );
     empty.unavailable = Some(SemanticUnavailable::QueryTooLong);
     assert!(
-        search_text(&empty)
+        search_text(Language::ZhCn, &empty)
             .starts_with("搜索内容过长，只显示文件名或正文中含有搜索词的结果。请缩短后再试。"),
         "{}",
-        search_text(&empty)
+        search_text(Language::ZhCn, &empty)
     );
 }
 
@@ -351,15 +351,16 @@ fn locators() {
         ("{}", ""),
         ("not json", ""),
     ] {
-        assert_eq!(locator_text(json), text, "{json}");
+        assert_eq!(locator_text(Language::ZhCn, json), text, "{json}");
     }
 }
 
 #[test]
 fn sizes() {
-    assert_eq!(format_size(0), "0 B");
-    assert_eq!(format_size(1536), "1.5 KB");
-    assert_eq!(format_size(5 * 1024 * 1024 * 1024), "5.0 GB");
+    assert_eq!(format_size(Language::Ru, 1536), "1,5 КБ");
+    assert_eq!(format_size(Language::En, 0), "0 B");
+    assert_eq!(format_size(Language::En, 1536), "1.5 KB");
+    assert_eq!(format_size(Language::En, 5 * 1024 * 1024 * 1024), "5.0 GB");
 }
 
 fn status_sample() -> IndexStatus {
@@ -393,6 +394,8 @@ fn status_sample() -> IndexStatus {
         ]),
         backend: Some("NVIDIA GeForce RTX 4080 SUPER".into()),
         error: None,
+        error_reason: None,
+        error_args: Default::default(),
         eta_s: Some(750),
         rebuild: Some(RebuildStatus {
             done: 2,
@@ -439,7 +442,7 @@ fn status_output() {
         roots: &roots,
     };
     assert_eq!(
-        status_text(&s),
+        status_text(Language::ZhCn, &s, &Default::default()),
         r"Rummage 0.1.0
 状态：正在建立索引（未接电源，已暂停）
 进度：100 / 400（25%），失败 3，剩余约 13 分钟
@@ -462,17 +465,23 @@ fn status_output() {
         by_kind: BTreeMap::new(),
         backend: None,
         error: None,
+        error_reason: None,
+        error_args: Default::default(),
         eta_s: None,
         rebuild: None,
         round: None,
     };
     assert_eq!(
-        status_text(&Status {
-            core_version: "0.1.0",
-            onboarded: false,
-            index: &idle,
-            roots: &[],
-        }),
+        status_text(
+            Language::ZhCn,
+            &Status {
+                core_version: "0.1.0",
+                onboarded: false,
+                index: &idle,
+                roots: &[],
+            },
+            &Default::default()
+        ),
         "Rummage 0.1.0\n尚未完成首次设置，请先打开 Rummage。\n状态：索引已完成\n进度：0 / 0（100%），失败 0\n内容识别设备：未启动\n还没有已索引的文件夹，请在 Rummage 中添加。"
     );
     let v: serde_json::Value = serde_json::from_str(&status_json(&s)).unwrap();
@@ -511,7 +520,7 @@ fn context_output() {
         spaces: Vec::new(),
     };
     assert_eq!(
-        context_text(Some(&file), &seg),
+        context_text(Language::ZhCn, Some(&file), &seg),
         r"2025年终总结.docx（第 3 页）
 D:\资料\2025年终总结.docx
 
@@ -522,7 +531,7 @@ D:\资料\2025年终总结.docx
 今年完成了三个项目。"
     );
     assert_eq!(
-        context_text(None, &seg),
+        context_text(Language::ZhCn, None, &seg),
         "第 3 页\n\n[前文]\n…上一段的结尾。\n\n[命中]\n今年完成了三个项目。"
     );
     let v: serde_json::Value = serde_json::from_str(&context_json(Some(&file), &seg)).unwrap();
@@ -534,20 +543,20 @@ D:\资料\2025年终总结.docx
 #[test]
 fn not_a_root_lists_folders() {
     assert_eq!(
-        not_a_root(Path::new(r"D:\其他"), &roots()),
+        not_a_root(Language::ZhCn, Path::new(r"D:\其他"), &roots()),
         "\"D:\\其他\" 不是已索引的文件夹。已索引的文件夹：\n  D:\\资料\n  E:\\照片"
     );
-    assert!(not_a_root(Path::new("x"), &[]).contains("还没有已索引的文件夹"));
+    assert!(not_a_root(Language::ZhCn, Path::new("x"), &[]).contains("还没有已索引的文件夹"));
 }
 
 #[test]
 fn not_in_root_lists_folders() {
     assert_eq!(
-        not_in_root(Path::new(r"D:\其他\2024"), &roots()),
+        not_in_root(Language::ZhCn, Path::new(r"D:\其他\2024"), &roots()),
         "\"D:\\其他\\2024\" 不在已索引的文件夹中。已索引的文件夹：\n  D:\\资料\n  E:\\照片"
     );
     assert_eq!(
-        not_in_root(Path::new("x"), &[]),
+        not_in_root(Language::ZhCn, Path::new("x"), &[]),
         "\"x\" 不在已索引的文件夹中。还没有已索引的文件夹，请先在 Rummage 中添加。"
     );
 }
@@ -605,4 +614,112 @@ fn export_formats_and_no_overwrite() {
         Err(export::ExportError::Format)
     ));
     assert!(args("search", &["猫", "--output", "a.xlsx"]).is_err());
+}
+
+#[test]
+fn localized_search_and_status_keep_original_data() {
+    let hits = sample_hits();
+    let r = results(&hits);
+    let json = search_json(&r);
+    let ru = search_text(Language::Ru, &r);
+    assert!(ru.contains("2025年终总结.docx  Документ  Совпадение: 92%"));
+    assert!(ru.contains("Расположение: стр. 3 · 成果"));
+    assert!(ru.contains("ID совпадения: 18342"));
+    assert!(ru.contains("«今年完成了三个项目……»"));
+    let text = search_text(Language::En, &r);
+    assert!(
+        text.contains("2025年终总结.docx  Document  Match 92%"),
+        "{text}"
+    );
+    assert!(text.contains("Location: page 3 · 成果"));
+    assert!(text.contains("今年完成了三个项目……"));
+    assert!(text.contains("Hit ID 18342"));
+    assert_eq!(search_json(&r), json);
+    let path = Path::new("导出.csv");
+    assert_eq!(
+        export_text(Language::En, &r, path, true),
+        export_text(Language::ZhCn, &r, path, true)
+    );
+    assert!(export_text(Language::En, &r, path, false).contains("导出.csv"));
+
+    let index = status_sample();
+    let s = Status {
+        core_version: "0.1.0",
+        onboarded: true,
+        index: &index,
+        roots: &[],
+    };
+    let ru = status_text(Language::Ru, &s, &Default::default());
+    assert!(ru.contains("Состояние: Индексация (Пауза при работе от батареи)"));
+    assert!(ru.contains("Обработано: 100 из 400 (25%)"));
+    let text = status_text(Language::En, &s, &Default::default());
+    assert!(
+        text.contains("Status: Indexing (Paused on battery power)"),
+        "{text}"
+    );
+    assert!(text.contains("Progress: 100 / 400 (25%)"));
+    assert!(text.is_ascii());
+    let json: serde_json::Value = serde_json::from_str(&status_json(&s)).unwrap();
+    assert_eq!(json["index"]["paused"]["type"], "battery");
+    assert_eq!(json["index"]["byKind"]["document"]["done"], 90);
+}
+
+#[test]
+fn russian_errors_keep_arguments() {
+    use rummage_proto::{ApiError, ErrorArg, SelftestStatus};
+
+    let err = ApiError::new(ApiError::BAD_REQUEST, "文件夹已存在。")
+        .with_reason("folder.exists")
+        .arg("path", ErrorArg::Str(r"D:\照片".into()));
+    assert_eq!(
+        messages::api(&err, Language::Ru),
+        r#"Папка "D:\照片" уже проиндексирована."#
+    );
+    let err = ApiError::new(ApiError::UNAVAILABLE, "超时。")
+        .with_reason("index.startFailed")
+        .arg("cause", ErrorArg::Str("initTimeout".into()))
+        .arg("seconds", ErrorArg::Int(15));
+    assert_eq!(
+        messages::api(&err, Language::Ru),
+        "Загрузка модели: превышен лимит времени (15 с)."
+    );
+    let mut notes = String::new();
+    messages::device_notes(
+        &mut notes,
+        &SelftestStatus {
+            reason_code: Some("engineBusy".into()),
+            preferred_error_code: Some("deviceBlocked".into()),
+            ..Default::default()
+        },
+        Language::Ru,
+    );
+    assert!(notes.contains("Проверка устройства") && notes.contains("Выбранный GPU заблокирован"));
+}
+
+#[test]
+fn localized_protocol_mismatch() {
+    let err = || ConnectError::Rejected(rummage_proto::ApiError::protocol_mismatch());
+    assert!(connect_error(Language::Ru, err()).contains("Версии протокола"));
+    assert!(connect_error(Language::En, err()).contains("Protocol version mismatch"));
+    assert!(connect_error(Language::ZhCn, err()).contains("协议版本不一致"));
+}
+
+#[test]
+fn language_flag_preserves_option_values() {
+    let (mode, raw) = language::extract(
+        [
+            "folders",
+            "add",
+            "photos",
+            "--exclude",
+            "--lang=en",
+            "--lang",
+            "auto",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    )
+    .unwrap();
+    assert_eq!(mode, Some(rummage_proto::LanguageMode::Auto));
+    assert_eq!(raw.last().unwrap(), "--lang=en");
 }

@@ -2,17 +2,17 @@
 //! 单击图标显示主窗口（已关闭时重新创建）；右键菜单提供显示窗口、暂停或恢复索引和退出。
 //! 暂停状态一律以核心的 `IndexStatus` 为准，与界面看到的一致：连上核心、收到 `IndexProgress` 和断开时由 `core` 更新托盘，
 //! 暂停或恢复后再取一次状态（`refresh`）。设置菜单和提示要等主线程执行，放在专用线程上，只处理最新的一次状态；
-//! 菜单只在暂停状态变化时重建，悬停提示随进度更新。`refresh` 取到的状态可能比之后到达的进度事件旧，
+//! 菜单只在语言或暂停状态变化时重建，悬停提示随进度更新。`refresh` 取到的状态可能比之后到达的进度事件旧，
 //! 所以只在暂停状态变化（或此前未知）时采用
 use std::sync::{Condvar, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rummage_proto::{IndexState, IndexStatus, PauseReason, Reply, Request};
+use rummage_proto::{IndexState, IndexStatus, Language, PauseReason, Reply, Request};
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::{core, pause, platform};
+use crate::{core, i18n, pause, platform};
 
 const TRAY_ID: &str = "main";
 
@@ -37,9 +37,10 @@ static CREATING: Mutex<()> = Mutex::new(());
 const LOCK: &str = "持锁期间只读写字段，不会 panic";
 
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let mut lang = i18n::current();
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Rummage")
-        .menu(&menu(app, &View::Unknown)?)
+        .menu(&menu(app, lang, &View::Unknown)?)
         .show_menu_on_left_click(false)
         .on_menu_event(on_menu)
         .on_tray_icon_event(|tray, event| {
@@ -61,23 +62,25 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .name("tray-update".into())
         .spawn(move || {
             // 上次设置的菜单状态与悬停提示，没有变化时不重复设置
-            let mut last: Option<(View, String)> = None;
+            let mut last: Option<(Language, View, String)> = None;
+            let mut shown = None;
             loop {
-                let (status, from_refresh) = {
+                let update = {
                     let mut next = NEXT.lock().expect(LOCK);
-                    loop {
-                        if let Some(item) = next.take() {
-                            break item;
-                        }
+                    while next.is_none() && lang == i18n::current() {
                         next = WAKE.wait(next).expect(LOCK);
                     }
+                    lang = i18n::current();
+                    next.take()
                 };
-                let view = view(status.as_ref());
-                let prev_view = last.as_ref().map(|p| &p.0);
+                let (status, from_refresh) = update.unwrap_or_else(|| (shown.take(), false));
+                let view = view(lang, status.as_ref());
+                let prev_view = last.as_ref().filter(|p| p.0 == lang).map(|p| &p.1);
                 if from_refresh && prev_view.is_some_and(|v| *v != View::Unknown && *v == view) {
                     continue;
                 }
-                apply(&app, &mut last, view, tooltip(status.as_ref()));
+                apply(&app, &mut last, lang, view, tooltip(lang, status.as_ref()));
+                shown = status;
             }
         })?;
     Ok(())
@@ -101,11 +104,17 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-fn menu<R: Runtime>(app: &AppHandle<R>, view: &View) -> tauri::Result<Menu<R>> {
+fn menu<R: Runtime>(app: &AppHandle<R>, lang: Language, view: &View) -> tauri::Result<Menu<R>> {
     let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "show", "显示 Rummage", true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                "show",
+                lang.text("显示 Rummage", "Show Rummage", "Показать Rummage"),
+                true,
+                None::<&str>,
+            )?,
             &PredefinedMenuItem::separator(app)?,
         ],
     )?;
@@ -121,24 +130,52 @@ fn menu<R: Runtime>(app: &AppHandle<R>, view: &View) -> tauri::Result<Menu<R>> {
         menu.append(&MenuItem::with_id(
             app,
             "resume",
-            "恢复索引",
+            lang.text("恢复索引", "Resume indexing", "Возобновить индексацию"),
             true,
             None::<&str>,
         )?)?;
     } else {
         menu.append(&Submenu::with_items(
             app,
-            "暂停索引",
+            lang.text("暂停索引", "Pause indexing", "Приостановить индексацию"),
             *view != View::Unknown,
             &[
-                &MenuItem::with_id(app, "pause_hour", "暂停 1 小时", true, None::<&str>)?,
-                &MenuItem::with_id(app, "pause_tomorrow", "暂停到明天", true, None::<&str>)?,
-                &MenuItem::with_id(app, "pause_manual", "直到手动恢复", true, None::<&str>)?,
+                &MenuItem::with_id(
+                    app,
+                    "pause_hour",
+                    lang.text("暂停 1 小时", "Pause for 1 hour", "На 1 час"),
+                    true,
+                    None::<&str>,
+                )?,
+                &MenuItem::with_id(
+                    app,
+                    "pause_tomorrow",
+                    lang.text("暂停到明天", "Pause until tomorrow", "До завтра"),
+                    true,
+                    None::<&str>,
+                )?,
+                &MenuItem::with_id(
+                    app,
+                    "pause_manual",
+                    lang.text(
+                        "直到手动恢复",
+                        "Until resumed manually",
+                        "До возобновления вручную",
+                    ),
+                    true,
+                    None::<&str>,
+                )?,
             ],
         )?)?;
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "quit",
+        lang.text("退出", "Quit", "Выйти"),
+        true,
+        None::<&str>,
+    )?)?;
     Ok(menu)
 }
 
@@ -186,6 +223,12 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+/// 切换语言时沿用最近一次进度，不等待核心回复。与等待线程共用锁，避免在检查语言后、等待前丢失唤醒。
+pub fn language_changed() {
+    let _guard = NEXT.lock().expect(LOCK);
+    WAKE.notify_one();
+}
+
 /// 向核心取一次索引状态并更新托盘
 pub async fn refresh<R: Runtime>(app: &AppHandle<R>) {
     let status = match core::request(app, Request::IndexStatus).await {
@@ -205,7 +248,7 @@ fn send(status: Option<IndexStatus>, from_refresh: bool) {
     WAKE.notify_one();
 }
 
-fn view(status: Option<&IndexStatus>) -> View {
+fn view(lang: Language, status: Option<&IndexStatus>) -> View {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
@@ -213,33 +256,40 @@ fn view(status: Option<&IndexStatus>) -> View {
         None => View::Unknown,
         Some(None) => View::Running,
         // 已到期、核心还没清除（每 5 秒判定一次）
-        Some(Some(PauseReason::Manual { until: Some(ms) })) if ms <= now => {
-            View::Manual("即将恢复索引".into())
-        }
+        Some(Some(PauseReason::Manual { until: Some(ms) })) if ms <= now => View::Manual(
+            lang.text(
+                "即将恢复索引",
+                "Resuming shortly",
+                "Индексация скоро возобновится",
+            )
+            .into(),
+        ),
         Some(Some(PauseReason::Manual { until })) => {
             View::Manual(match until.map(platform::local_time_at).transpose() {
-                Ok(t) => manual_text(t, platform::local_time()),
+                Ok(t) => manual_text(lang, t, platform::local_time()),
                 Err(err) => {
                     log::warn!("无法换算暂停到期时间：{err}");
-                    "已手动暂停".into()
+                    lang.text("已手动暂停", "Paused manually", "Приостановлено вручную")
+                        .into()
                 }
             })
         }
-        Some(Some(reason)) => View::Auto(auto_text(reason)),
+        Some(Some(reason)) => View::Auto(auto_text(lang, reason)),
     }
 }
 
 fn apply<R: Runtime>(
     app: &AppHandle<R>,
-    last: &mut Option<(View, String)>,
+    last: &mut Option<(Language, View, String)>,
+    lang: Language,
     view: View,
     tip: String,
 ) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    if last.as_ref().map(|p| &p.0) != Some(&view) {
-        match menu(app, &view) {
+    if last.as_ref().filter(|p| p.0 == lang).map(|p| &p.1) != Some(&view) {
+        match menu(app, lang, &view) {
             Ok(m) => {
                 if let Err(err) = tray.set_menu(Some(m)) {
                     log::warn!("无法更新托盘菜单：{err}");
@@ -248,43 +298,90 @@ fn apply<R: Runtime>(
             Err(err) => log::warn!("无法创建托盘菜单：{err}"),
         }
     }
-    if last.as_ref().map(|p| &p.1) != Some(&tip)
+    if last.as_ref().map(|p| &p.2) != Some(&tip)
         && let Err(err) = tray.set_tooltip(Some(&tip))
     {
         log::warn!("无法更新托盘提示：{err}");
     }
-    *last = Some((view, tip));
+    *last = Some((lang, view, tip));
 }
 
 /// 文字与界面的索引提示（`src/components/IndexHint.tsx`）一致
-fn auto_text(reason: PauseReason) -> &'static str {
+fn auto_text(lang: Language, reason: PauseReason) -> &'static str {
     match reason {
-        PauseReason::Manual { .. } => "已手动暂停",
-        PauseReason::Sleeping => "系统即将睡眠或刚唤醒，稍后继续",
-        PauseReason::DiskLow { .. } => "磁盘空间不足，已暂停",
-        PauseReason::Quota => "已达到系统每天 6 小时的后台运行上限",
-        PauseReason::Hot => "手机温度过高，已暂停",
-        PauseReason::Battery => "未接电源，已暂停",
-        PauseReason::LowBattery => "电量低，已暂停",
-        PauseReason::ScreenOn => "屏幕亮着，已暂停",
-        PauseReason::Fullscreen => "有全屏程序在运行，已暂停",
+        PauseReason::Manual { .. } => {
+            lang.text("已手动暂停", "Paused manually", "Приостановлено вручную")
+        }
+        PauseReason::Sleeping => lang.text(
+            "系统即将睡眠或刚唤醒，稍后继续",
+            "Resuming shortly after system sleep",
+            "Индексация скоро возобновится после выхода из спящего режима",
+        ),
+        PauseReason::DiskLow { .. } => lang.text(
+            "磁盘空间不足，已暂停",
+            "Paused due to low disk space",
+            "Пауза из-за нехватки места на диске",
+        ),
+        PauseReason::Quota => lang.text(
+            "已达到系统每天 6 小时的后台运行上限",
+            "Daily 6-hour background limit reached",
+            "Исчерпан суточный лимит фоновой работы (6 ч)",
+        ),
+        PauseReason::Hot => lang.text(
+            "手机温度过高，已暂停",
+            "Paused due to overheating",
+            "Пауза из-за перегрева",
+        ),
+        PauseReason::Battery => lang.text(
+            "未接电源，已暂停",
+            "Paused on battery",
+            "Пауза при работе от батареи",
+        ),
+        PauseReason::LowBattery => lang.text(
+            "电量低，已暂停",
+            "Paused due to low battery",
+            "Пауза из-за низкого заряда батареи",
+        ),
+        PauseReason::ScreenOn => lang.text(
+            "屏幕亮着，已暂停",
+            "Paused while the screen is on",
+            "Пауза при включённом экране",
+        ),
+        PauseReason::Fullscreen => lang.text(
+            "有全屏程序在运行，已暂停",
+            "Paused while an app is in full screen",
+            "Пауза в полноэкранном режиме",
+        ),
     }
 }
 
 /// `until`、`today` 为本地时间 `[年, 月, 日, 时, 分, 秒]`；到期在今天时只写时刻
-fn manual_text(until: Option<[u16; 6]>, today: [u16; 6]) -> String {
+fn manual_text(lang: Language, until: Option<[u16; 6]>, today: [u16; 6]) -> String {
     let Some(t) = until else {
-        return "已暂停，直到手动恢复".into();
+        return lang
+            .text(
+                "已暂停，直到手动恢复",
+                "Paused until resumed manually",
+                "Пауза до возобновления вручную",
+            )
+            .into();
     };
     let clock = format!("{}:{:02}", t[3], t[4]);
     if t[..3] == today[..3] {
-        return format!("已暂停到 {clock}");
+        return format!(
+            "{}{clock}",
+            lang.text("已暂停到 ", "Paused until ", "Пауза до ")
+        );
     }
-    format!("已暂停到 {}月{}日 {clock}", t[1], t[2])
+    match lang {
+        Language::ZhCn => format!("已暂停到 {}月{}日 {clock}", t[1], t[2]),
+        Language::Ru => format!("Пауза до {:02}.{:02}.{} {clock}", t[2], t[1], t[0]),
+        Language::En => format!("Paused until {}-{:02}-{:02} {clock}", t[0], t[1], t[2]),
+    }
 }
 
 /// 与界面的索引提示一样，有待处理的文件时显示本轮的进度（`IndexStatus::round`）
-fn tooltip(status: Option<&IndexStatus>) -> String {
+fn tooltip(lang: Language, status: Option<&IndexStatus>) -> String {
     let Some((s, r)) = status
         .filter(|s| matches!(s.state, IndexState::Idle | IndexState::Running))
         .and_then(|s| s.round.map(|r| (s, r)))
@@ -292,23 +389,24 @@ fn tooltip(status: Option<&IndexStatus>) -> String {
         return "Rummage".into();
     };
     let what = if s.paused.is_some() {
-        "索引已暂停"
+        lang.text("索引已暂停", "Indexing paused", "Индексация приостановлена")
     } else {
-        "正在建立索引"
+        lang.text("正在建立索引", "Indexing", "Индексация")
     };
     format!(
-        "Rummage：{what} {} / {}",
-        thousands(r.done),
-        thousands(r.total)
+        "Rummage{}{what} {} / {}",
+        lang.text("：", ": ", ": "),
+        thousands(lang, r.done),
+        thousands(lang, r.total)
     )
 }
 
-fn thousands(n: u64) -> String {
+fn thousands(lang: Language, n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+            out.push(if lang == Language::Ru { '\u{a0}' } else { ',' });
         }
         out.push(c);
     }
@@ -333,6 +431,8 @@ mod tests {
             by_kind: Default::default(),
             backend: None,
             error: None,
+            error_reason: None,
+            error_args: Default::default(),
             eta_s: None,
             rebuild: None,
             round: Some(RoundStatus {
@@ -344,38 +444,84 @@ mod tests {
 
     #[test]
     fn thousands_separators() {
-        assert_eq!(thousands(0), "0");
-        assert_eq!(thousands(999), "999");
-        assert_eq!(thousands(1000), "1,000");
-        assert_eq!(thousands(1234567), "1,234,567");
+        assert_eq!(thousands(Language::En, 0), "0");
+        assert_eq!(thousands(Language::En, 999), "999");
+        assert_eq!(thousands(Language::En, 1000), "1,000");
+        assert_eq!(thousands(Language::En, 1234567), "1,234,567");
     }
 
     #[test]
     fn tooltip_shows_progress_only_while_indexing() {
-        assert_eq!(tooltip(None), "Rummage");
+        assert_eq!(tooltip(Language::ZhCn, None), "Rummage");
         let s = status(IndexState::Running, None);
-        assert_eq!(tooltip(Some(&s)), "Rummage：正在建立索引 234 / 4,000");
+        assert_eq!(
+            tooltip(Language::ZhCn, Some(&s)),
+            "Rummage：正在建立索引 234 / 4,000"
+        );
         let s = status(IndexState::Running, Some(PauseReason::Battery));
-        assert_eq!(tooltip(Some(&s)), "Rummage：索引已暂停 234 / 4,000");
-        assert_eq!(tooltip(Some(&status(IndexState::NoModel, None))), "Rummage");
+        assert_eq!(
+            tooltip(Language::ZhCn, Some(&s)),
+            "Rummage：索引已暂停 234 / 4,000"
+        );
+        assert_eq!(
+            tooltip(Language::ZhCn, Some(&status(IndexState::NoModel, None))),
+            "Rummage"
+        );
         let done = IndexStatus {
             pending: 0,
             round: None,
             ..status(IndexState::Idle, None)
         };
-        assert_eq!(tooltip(Some(&done)), "Rummage");
+        assert_eq!(tooltip(Language::ZhCn, Some(&done)), "Rummage");
+    }
+
+    #[test]
+    fn english_tray() {
+        let s = status(IndexState::Running, Some(PauseReason::Battery));
+        assert_eq!(
+            tooltip(Language::En, Some(&s)),
+            "Rummage: Indexing paused 234 / 4,000"
+        );
+        assert_eq!(
+            view(Language::En, Some(&s)),
+            View::Auto("Paused on battery")
+        );
+        assert_eq!(
+            manual_text(Language::En, None, [0; 6]),
+            "Paused until resumed manually"
+        );
+    }
+
+    #[test]
+    fn russian_tray() {
+        let s = status(IndexState::Running, Some(PauseReason::Battery));
+        assert_eq!(
+            tooltip(Language::Ru, Some(&s)),
+            "Rummage: Индексация приостановлена 234 / 4\u{a0}000"
+        );
+        assert_eq!(
+            view(Language::Ru, Some(&s)),
+            View::Auto("Пауза при работе от батареи")
+        );
+        assert_eq!(
+            manual_text(Language::Ru, Some([2026, 10, 14, 16, 5, 0]), [0; 6]),
+            "Пауза до 14.10.2026 16:05"
+        );
     }
 
     #[test]
     fn manual_pause_text() {
         let today = [2026, 10, 13, 15, 0, 0];
-        assert_eq!(manual_text(None, today), "已暂停，直到手动恢复");
         assert_eq!(
-            manual_text(Some([2026, 10, 13, 16, 5, 0]), today),
+            manual_text(Language::ZhCn, None, today),
+            "已暂停，直到手动恢复"
+        );
+        assert_eq!(
+            manual_text(Language::ZhCn, Some([2026, 10, 13, 16, 5, 0]), today),
             "已暂停到 16:05"
         );
         assert_eq!(
-            manual_text(Some([2026, 10, 14, 0, 0, 0]), today),
+            manual_text(Language::ZhCn, Some([2026, 10, 14, 0, 0, 0]), today),
             "已暂停到 10月14日 0:00"
         );
     }

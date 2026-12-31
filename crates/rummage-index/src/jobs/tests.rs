@@ -363,7 +363,7 @@ fn failures_then_blacklist() {
                 job,
                 Outcome::Failed {
                     quick_hash: Some(vec![9]),
-                    error: "坏了。".into(),
+                    error: crate::Failure::new("ioError", "坏了。"),
                 },
             )])
             .unwrap();
@@ -388,7 +388,7 @@ fn blacklist_dropped_with_last_file() {
         let job = e.db().claim_job(true, true, true).unwrap().unwrap();
         let failed = Outcome::Failed {
             quick_hash: Some(vec![9]),
-            error: "坏了。".into(),
+            error: crate::Failure::new("ioError", "坏了。"),
         };
         e.db().apply(&[(job, failed)]).unwrap();
     }
@@ -717,7 +717,7 @@ fn unfinished_jobs() {
     assert!(e.db().has_unfinished_jobs().unwrap());
     let failed = Outcome::Failed {
         quick_hash: None,
-        error: "坏了。".into(),
+        error: crate::Failure::new("ioError", "坏了。"),
     };
     e.db()
         .conn
@@ -872,4 +872,53 @@ fn skip_video_not_video_encrypted() {
         ),
         1
     );
+}
+
+#[test]
+fn structured_failure_survives_blacklist_and_clears_on_retry_or_success() {
+    let e = env(&[("a.txt", b"a")]);
+    let db = e.db();
+    let fail = || Outcome::Failed {
+        quick_hash: Some(vec![9]),
+        error: Failure::new("invalidDimensions", "尺寸异常。")
+            .with_args(serde_json::json!({"width":1,"height":2000})),
+    };
+    let claim = || db.claim_job(true, true, true).unwrap().unwrap();
+    let id = claim().file_id;
+    db.release_jobs().unwrap();
+    for _ in 0..MAX_ATTEMPTS {
+        db.apply(&[(claim(), fail())]).unwrap();
+    }
+    db.conn
+        .execute(
+            "UPDATE jobs SET stage='pending',last_error=NULL,error_code=NULL,error_args=NULL",
+            [],
+        )
+        .unwrap();
+    db.apply(&[(
+        claim(),
+        Outcome::Blacklisted {
+            quick_hash: vec![9],
+        },
+    )])
+    .unwrap();
+    let file = db.failed_files(None, 1).unwrap().files.remove(0);
+    assert_eq!(file.reason.as_deref(), Some("尺寸异常。"));
+    assert_eq!(file.reason_code.as_deref(), Some("invalidDimensions"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&file.reason_args.unwrap()).unwrap(),
+        serde_json::json!({"width":1,"height":2000})
+    );
+    let cleared = || {
+        let j = db.index_info(id).unwrap().job.unwrap();
+        assert_eq!(
+            (j.last_error, j.reason_code, j.reason_args),
+            (None, None, None)
+        );
+    };
+    assert_eq!(db.retry_failed(None).unwrap(), 1);
+    cleared();
+    db.apply(&[(claim(), fail())]).unwrap();
+    db.apply(&[(claim(), stored(&[9], 1))]).unwrap();
+    cleared();
 }

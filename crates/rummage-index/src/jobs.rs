@@ -27,6 +27,30 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::db::{self, Db, DbError, Space, now_ms, vec_to_blob};
 use crate::vindex::quantize;
 
+/// 作业与黑名单一起保存稳定原因、可选的 JSON 标量参数和中文兜底。
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{message}")]
+pub struct Failure {
+    pub code: &'static str,
+    pub message: String,
+    pub args: Option<String>,
+}
+
+impl Failure {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            args: None,
+        }
+    }
+
+    pub fn with_args(mut self, args: serde_json::Value) -> Self {
+        self.args = Some(args.to_string());
+        self
+    }
+}
+
 /// 同一文件连续失败多少次后进入黑名单
 pub const MAX_ATTEMPTS: i64 = 3;
 
@@ -34,9 +58,9 @@ pub const MAX_ATTEMPTS: i64 = 3;
 pub fn blacklisted() -> String {
     format!("连续失败 {MAX_ATTEMPTS} 次，不再处理此文件；文件修改后会重新尝试。")
 }
-const CRASHED: &str = "上次处理此文件时 Rummage 意外退出。";
+pub(crate) const CRASHED: &str = "上次处理此文件时 Rummage 意外退出。";
 /// 不是核心自己崩溃的中断，记在放回的作业上（详情中显示为“等待重试”的原因）
-const INTERRUPTED: &str = "上次处理此文件时 Rummage 被结束。";
+pub(crate) const INTERRUPTED: &str = "上次处理此文件时 Rummage 被结束。";
 /// 出现在“失败文件”列表中、计入失败数的作业（`j` 为 `jobs`）：失败的，以及有内嵌媒体无法识别的已完成文档
 pub(crate) const FAILED: &str =
     "(j.stage = 'failed' OR (j.stage = 'stored' AND j.media_failed > 0))";
@@ -136,7 +160,7 @@ pub enum Outcome {
     /// `error` 是给用户看的中文整句
     Failed {
         quick_hash: Option<Vec<u8>>,
-        error: String,
+        error: Failure,
     },
     /// 命中黑名单，直接置为 `failed`
     Blacklisted { quick_hash: Vec<u8> },
@@ -205,7 +229,7 @@ fn fail(
     conn: &Connection,
     file_id: i64,
     quick_hash: Option<&[u8]>,
-    error: &str,
+    error: &Failure,
     now: i64,
 ) -> rusqlite::Result<bool> {
     let attempts: i64 = conn.query_row(
@@ -215,13 +239,13 @@ fn fail(
     )?;
     let failed = attempts >= MAX_ATTEMPTS;
     conn.execute(
-        "UPDATE jobs SET stage = ?2, attempts = ?3, last_error = ?4, updated_at = ?5 WHERE file_id = ?1",
+        "UPDATE jobs SET stage = ?2, attempts = ?3, last_error = ?4, error_code = ?6, error_args = ?7, updated_at = ?5 WHERE file_id = ?1",
         params![
             file_id,
             if failed { "failed" } else { "pending" },
             attempts,
-            error,
-            now
+            error.message,
+            now, error.code, error.args
         ],
     )?;
     if let Some(hash) = quick_hash {
@@ -231,10 +255,11 @@ fn fail(
         )?;
         if failed {
             conn.execute(
-                "INSERT INTO blacklist (quick_hash, reason, failures, updated_at) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO blacklist (quick_hash, reason, failures, updated_at, reason_code, reason_args) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (quick_hash) DO UPDATE SET reason = excluded.reason,
+                   reason_code = excluded.reason_code, reason_args = excluded.reason_args,
                    failures = excluded.failures, updated_at = excluded.updated_at",
-                params![hash, error, attempts, now],
+                params![hash, error.message, attempts, now, error.code, error.args],
             )?;
         }
     }
@@ -285,7 +310,7 @@ fn finish(
         params![file_id, kind, quick_hash, content_hash, now],
     )?;
     conn.execute(
-        "UPDATE jobs SET stage = 'stored', attempts = 0, last_error = NULL, updated_at = ?2
+        "UPDATE jobs SET stage = 'stored', attempts = 0, last_error = NULL, error_code = NULL, error_args = NULL, updated_at = ?2
          WHERE file_id = ?1",
         params![file_id, now],
     )?;
@@ -449,9 +474,18 @@ fn apply_one(conn: &Connection, job: &Claimed, out: &Outcome, now: i64) -> rusql
             // 显示黑名单中记下的失败原因，没有时才用笼统的说法
             conn.execute(
                 "UPDATE jobs SET stage = 'failed', updated_at = ?3,
-                   last_error = COALESCE((SELECT reason FROM blacklist WHERE quick_hash = ?4), ?2)
+                   (last_error, error_code, error_args) = (
+                     SELECT reason, reason_code, reason_args FROM blacklist WHERE quick_hash = ?4
+                     UNION ALL SELECT ?2, 'blacklisted', ?5 LIMIT 1
+                   )
                  WHERE file_id = ?1",
-                params![id, blacklisted(), now, quick_hash],
+                params![
+                    id,
+                    blacklisted(),
+                    now,
+                    quick_hash,
+                    serde_json::json!({"count": MAX_ATTEMPTS}).to_string()
+                ],
             )?;
             conn.execute(
                 "UPDATE files SET quick_hash = ?2 WHERE id = ?1",
@@ -470,7 +504,7 @@ fn apply_one(conn: &Connection, job: &Claimed, out: &Outcome, now: i64) -> rusql
         }
         Outcome::Encrypted { quick_hash } => {
             conn.execute(
-                "UPDATE jobs SET stage = 'failed', last_error = ?2, updated_at = ?3 WHERE file_id = ?1",
+                "UPDATE jobs SET stage = 'failed', last_error = ?2, error_code = 'encrypted', error_args = NULL, updated_at = ?3 WHERE file_id = ?1",
                 params![id, ENCRYPTED, now],
             )?;
             conn.execute(
@@ -543,7 +577,7 @@ impl Db {
             // 第 3 列：上次中断时也在处理
             let rows: Vec<(i64, Option<Vec<u8>>, bool)> = tx
                 .prepare(&format!(
-                    "SELECT j.file_id, f.quick_hash, j.last_error IS ?1 FROM jobs j JOIN files f ON f.id = j.file_id
+                    "SELECT j.file_id, f.quick_hash, (j.error_code IS 'interrupted' OR j.last_error IS ?1) FROM jobs j JOIN files f ON f.id = j.file_id
                      WHERE j.stage IN {ACTIVE}"
                 ))?
                 .query_map([INTERRUPTED], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -551,12 +585,12 @@ impl Db {
             let count = crashed(Duration::from_millis((now - since).max(0) as u64));
             for (id, hash, again) in &rows {
                 if count {
-                    fail(&tx, *id, hash.as_deref(), CRASHED, now)?;
+                    fail(&tx, *id, hash.as_deref(), &Failure::new("crashed", CRASHED), now)?;
                 } else if *again {
-                    fail(&tx, *id, hash.as_deref(), INTERRUPTED, now)?;
+                    fail(&tx, *id, hash.as_deref(), &Failure::new("interrupted", INTERRUPTED), now)?;
                 } else {
                     tx.execute(
-                        "UPDATE jobs SET stage = 'pending', last_error = ?2, updated_at = ?3 WHERE file_id = ?1",
+                        "UPDATE jobs SET stage = 'pending', last_error = ?2, error_code = 'interrupted', error_args = NULL, updated_at = ?3 WHERE file_id = ?1",
                         params![id, INTERRUPTED, now],
                     )?;
                 }

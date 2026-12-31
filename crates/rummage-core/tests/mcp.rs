@@ -15,7 +15,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use rummage_core::client::{self, Client};
-use rummage_proto::{ParamValue, Reply, Request};
+use rummage_proto::{Appearance, LanguageMode, ParamValue, Reply, Request};
 use serde_json::{Value, json};
 
 struct Mcp {
@@ -159,6 +159,10 @@ fn legacy_handshake_and_tools() {
     assert_eq!(names, TOOLS);
     for t in tools {
         let name = t["name"].as_str().unwrap();
+        assert!(
+            !t.to_string().chars().any(|c| ('一'..='龥').contains(&c)),
+            "{t}"
+        );
         let a = &t["annotations"];
         assert_eq!(a["readOnlyHint"], READ_ONLY.contains(&name), "{t}");
         if !READ_ONLY.contains(&name) {
@@ -320,6 +324,50 @@ async fn real_search() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
 
+    // 命令行省略语言时使用外观设置，显式语言优先。MCP 始终使用英文。
+    let cli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rummage-core"))
+            .args(args)
+            .arg("--data-dir")
+            .arg(&data)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for (language, label) in [
+        (LanguageMode::En, "Status:"),
+        (LanguageMode::ZhCn, "状态："),
+        (LanguageMode::Ru, "Состояние:"),
+    ] {
+        let appearance = Appearance {
+            language,
+            ..Default::default()
+        };
+        assert_eq!(
+            call(&mut c, Request::SetAppearance { appearance }).await,
+            Reply::Done
+        );
+        assert!(cli(&["status"]).contains(label));
+    }
+    assert!(cli(&["status", "--lang=en"]).contains("Status:"));
+    assert!(cli(&["--lang", "en", "settings", "image_tokens"]).contains("Image detail"));
+    let found = cli(&["search", "发票归档说明", "--lang", "en"]);
+    assert!(found.contains("File name match") && found.contains("发票归档说明.txt"));
+    for (flag, label) in [
+        ("--lang=zh-CN", "视频识别方式"),
+        ("--lang=en", "Video recognition mode"),
+        ("--lang=ru", "Режим распознавания видео"),
+    ] {
+        let out = cli(&["settings", "video_preset", "--json", flag]);
+        let json: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(json["settings"][0]["label"], label);
+    }
+
     // MCP 连接已在运行的核心
     let mut m = Mcp::spawn(&data);
     initialize(&mut m);
@@ -387,7 +435,7 @@ async fn real_search() {
         json!({"path": other, "excludes": ["*.tmp", "[坏"]}),
     );
     assert!(
-        err && text.starts_with("Rummage: 排除规则 \"[坏\""),
+        err && text.starts_with("Rummage: Invalid exclusion rule \"[坏\""),
         "{text}"
     );
     let (text, err) = tool(

@@ -36,25 +36,37 @@ fn preferred_error(
     cache: &Path,
     gpus: &[String],
     images: bool,
-) -> Option<String> {
+) -> Option<(&'static str, String)> {
     if let Some(b) = st.blocked.iter().find(|b| b.id == st.preferred) {
-        return Some(format!("所选的显卡「{}」已屏蔽，已改为自动选择。", b.name));
+        return Some((
+            "deviceBlocked",
+            format!("所选的显卡「{}」已屏蔽，已改为自动选择。", b.name),
+        ));
     }
     let Some(d) = st.devices.iter().find(|d| d.id == st.preferred) else {
-        return Some("所选的显卡在最近一次检测中没有找到，已改为自动选择。".to_string());
+        return Some((
+            "deviceNotFound",
+            "所选的显卡在最近一次检测中没有找到，已改为自动选择。".to_string(),
+        ));
     };
     if selftest::cached_gpu(cache, gpus, images, Some(&st.preferred), &[]).is_some() {
         return None;
     }
     Some(if d.status == DeviceStatus::Passed {
-        format!(
-            "所选的显卡「{}」目前不能使用，可能已拔出或出现过错误，已改为自动选择。",
-            d.name
+        (
+            "deviceUnavailable",
+            format!(
+                "所选的显卡「{}」目前不能使用，可能已拔出或出现过错误，已改为自动选择。",
+                d.name
+            ),
         )
     } else {
-        format!(
-            "所选的显卡「{}」没有通过最近一次检测，已改为自动选择。",
-            d.name
+        (
+            "testFailed",
+            format!(
+                "所选的显卡「{}」没有通过最近一次检测，已改为自动选择。",
+                d.name
+            ),
         )
     })
 }
@@ -78,6 +90,7 @@ impl State {
                 name: b.description.clone(),
                 pci_id: b.pci_id.clone(),
                 reason: b.reason.clone(),
+                reason_code: b.reason_code.clone(),
             })
             .collect();
         // 已屏蔽的显卡始终列在 `blocked` 中（可以解除），一般不出现在检测结果中（也就不能被选用）。例外是本次真正测它的
@@ -132,8 +145,11 @@ impl State {
         if cpu_only {
             st.selected = st.devices.iter().position(|d| !d.gpu);
         } else {
-            if st.preferred != AUTO_DEVICE {
-                st.preferred_error = preferred_error(&st, cache, &gpus, images);
+            if st.preferred != AUTO_DEVICE
+                && let Some((code, msg)) = preferred_error(&st, cache, &gpus, images)
+            {
+                st.preferred_error_code = Some(code.into());
+                st.preferred_error = Some(msg);
             }
             // 与流水线选设备的规则相同（`selftest::preferred_gpu`，这里不写日志）
             let d = lock(&self.disabled);
@@ -221,6 +237,7 @@ fn device(r: &CandidateReport) -> DeviceResult {
             Status::Skipped => DeviceStatus::Skipped,
         },
         reason: r.reason.clone(),
+        reason_code: r.reason_code.clone(),
         text_ms: r.text_ms,
         image_ms: r.image_ms,
         audio_ms: r.audio_ms,
@@ -240,7 +257,7 @@ pub(super) fn devices(report: &SelftestReport) -> (Vec<DeviceResult>, Option<usi
 /// 用户选择设备（`auto`、`cpu` 或显卡的标识）
 pub(super) fn set_preferred_device(state: &Arc<State>, device: String) -> Result<Reply, ApiError> {
     if lock(&state.setup.selftest).running {
-        return Err(bad_request("设备检测正在进行，请等它完成。"));
+        return Err(bad_request("device.busy", "设备检测正在进行，请等它完成。"));
     }
     let old = state.preferred_device();
     if device == old {
@@ -268,6 +285,7 @@ pub(super) fn set_preferred_device(state: &Arc<State>, device: String) -> Result
     };
     if device == CPU_DEVICE && !config(state)?.cpu_model_ok() {
         return Err(bad_request(
+            "device.cpuModelRequired",
             "CPU 要用通用模型，请先在「设置 → 模型」中下载或导入。",
         ));
     }
@@ -278,6 +296,7 @@ pub(super) fn set_preferred_device(state: &Arc<State>, device: String) -> Result
         let gpus = (cfg.gpus)();
         if selftest::cached_gpu(&cfg.selftest_cache, &gpus, images, Some(&device), &[]).is_none() {
             return Err(bad_request(
+                "device.gpuUnavailable",
                 "这块显卡没有通过检测或目前不能使用，请重新检测后再选择。",
             ));
         }
@@ -320,19 +339,27 @@ pub(super) fn unblock_gpu(
     let (note, was_started) = {
         let mut st = lock(&state.setup.selftest);
         if st.running {
-            return Err(bad_request(if failed {
-                "设备检测正在进行，请等它完成后再重新检测。"
-            } else {
-                "设备检测正在进行，请等它完成后再解除屏蔽。"
-            }));
+            return Err(bad_request(
+                "device.busy",
+                if failed {
+                    "设备检测正在进行，请等它完成后再重新检测。"
+                } else {
+                    "设备检测正在进行，请等它完成后再解除屏蔽。"
+                },
+            ));
         }
         let absent = selftest::gpu_records(&cfg.selftest_cache, &gpus)
             .absent
             .contains(&device);
         match selftest::clear_gpu_records(&cfg.selftest_cache, &device, failed) {
             Ok(true) => {}
-            Ok(false) if failed => return Err(bad_request("这个设备没有未通过的记录。")),
-            Ok(false) => return Err(bad_request("这块显卡没有被屏蔽。")),
+            Ok(false) if failed => {
+                return Err(bad_request(
+                    "device.noFailure",
+                    "这个设备没有未通过的记录。",
+                ));
+            }
+            Ok(false) => return Err(bad_request("device.notBlocked", "这块显卡没有被屏蔽。")),
             Err(err) => {
                 log::error!("无法删除设备 {device} 的屏蔽或未通过记录：{err}");
                 return Err(api_error(ApiError::INTERNAL, "操作失败，请重试。"));
@@ -341,6 +368,7 @@ pub(super) fn unblock_gpu(
         // 本次运行中检测过时显示的是内存中的结果，同样改为未检测
         for d in st.devices.iter_mut().filter(|d| d.id == device) {
             d.status = DeviceStatus::Skipped;
+            d.reason_code = Some("unblockedPendingTest".into());
             d.reason = Some(selftest::UNBLOCKED_REASON.to_string());
             (d.text_ms, d.image_ms, d.audio_ms, d.video_ms) = (None, None, None, None);
             d.speed = None;
@@ -352,11 +380,12 @@ pub(super) fn unblock_gpu(
         // 只测一块要靠其余设备的缓存结果；它们没测过本次需要的图片与音视频时，请用户整体重新检测
         let images = mmproj_on(&state.params()) && cfg.media_model_ok();
         let note = if absent {
-            Some(format!(
-                "{done}这块显卡目前不在系统中，重新接入后检测设备时会重新检测它。"
+            Some((
+                "device.absent",
+                "这块显卡目前不在系统中，重新接入后检测设备时会重新检测它。",
             ))
         } else if !selftest::cache_covers(&cfg.selftest_cache, images) {
-            Some(format!("{done}检测结果需要更新，请重新检测全部设备。"))
+            Some(("device.retestAll", "检测结果需要更新，请重新检测全部设备。"))
         } else {
             None
         };
@@ -367,25 +396,27 @@ pub(super) fn unblock_gpu(
         "已清除设备 {device} 的{}记录。",
         if failed { "未通过" } else { "屏蔽" }
     );
-    let note = match note {
-        Some(n) => Some(n),
+    let (reason, message) = match note {
+        Some((reason, msg)) => (Some(reason.to_string()), msg.to_string()),
         None => match start_selftest(state, false, Mode::Retest(device)) {
-            Ok(_) => None,
+            Ok(_) => return Ok(Reply::Done),
             Err(err) => {
                 // 另一次检测已经开始时它已登记，不恢复
                 if !lock(&state.setup.selftest).running {
                     state.setup.started.store(was_started, Ordering::Relaxed);
                 }
-                Some(format!("{done}{}", err.message))
+                (err.reason, err.message)
             }
         },
     };
-    let Some(message) = note else {
-        return Ok(Reply::Done);
-    };
+    let message = format!("{done}{message}");
     log::info!("清除记录后不当场重新检测：{message}");
     state.broadcast_selftest();
-    Ok(Reply::DoneWithWarning { message })
+    Ok(Reply::DoneWithWarning {
+        message,
+        reason,
+        args: [("unblocked".into(), rummage_proto::ErrorArg::Bool(!failed))].into(),
+    })
 }
 
 /// 开始设备检测，`mode` 见 `Mode`
@@ -396,13 +427,16 @@ pub(super) fn start_selftest(
 ) -> Result<Reply, ApiError> {
     let cfg = config(state)?.clone();
     if !cfg.text_model_ok() {
-        return Err(bad_request("请先下载或导入模型，再检测设备。"));
+        return Err(bad_request(
+            "device.modelRequired",
+            "请先下载或导入模型，再检测设备。",
+        ));
     }
     // 本次运行中显卡出过驱动错误时不自动重试（自动检测由 `auto_selftest` 拦下）；用户手动检测或解除屏蔽可以当场重测
     {
         let mut st = lock(&state.setup.selftest);
         if st.running {
-            return Err(bad_request("设备检测正在进行，请等它完成。"));
+            return Err(bad_request("device.busy", "设备检测正在进行，请等它完成。"));
         }
         // 下载、导入或删除会替换或删掉检测要打开的模型文件；校验只读，不拦
         let busy = lock(&state.setup.task)
@@ -410,6 +444,7 @@ pub(super) fn start_selftest(
             .is_some_and(|t| t.state == ModelTaskState::Running && t.kind != ModelTaskKind::Verify);
         if busy {
             return Err(bad_request(
+                "device.modelBusy",
                 "正在下载、导入或删除模型，请等它完成后再检测设备。",
             ));
         }
@@ -433,7 +468,8 @@ pub(super) fn start_selftest(
         log::error!("无法启动设备检测线程：{err}");
         *lock(&state.setup.selftest) = SelftestStatus::default();
         state.broadcast_selftest();
-        return Err(api_error(ApiError::INTERNAL, "无法开始设备检测，请重试。"));
+        return Err(api_error(ApiError::INTERNAL, "无法开始设备检测，请重试。")
+            .with_reason("device.startFailed"));
     }
     Ok(Reply::Done)
 }
@@ -534,6 +570,7 @@ pub(super) fn run_selftest(state: &State, cfg: &Config, onboarding: bool, mode: 
             *lock(&state.setup.selftest) = SelftestStatus {
                 devices: shown,
                 selected,
+                reason_code: (!auto).then(|| "engineBusy".into()),
                 error: (!auto)
                     .then(|| "正在处理的文件长时间没有结束，暂时无法检测设备，请稍后再试。".into()),
                 ..SelftestStatus::default()
@@ -615,6 +652,7 @@ pub(super) fn run_selftest(state: &State, cfg: &Config, onboarding: bool, mode: 
                 },
                 status: DeviceStatus::Pending,
                 reason: None,
+                reason_code: None,
                 text_ms: None,
                 image_ms: None,
                 audio_ms: None,
@@ -703,6 +741,7 @@ pub(super) fn run_selftest(state: &State, cfg: &Config, onboarding: bool, mode: 
             Err(err) => {
                 log::error!("设备检测无法进行：{err}");
                 st.devices = cached();
+                st.reason_code = Some(err.reason_code().into());
                 st.error = Some(format!("设备检测无法进行：{}", err.user_message()));
             }
         }

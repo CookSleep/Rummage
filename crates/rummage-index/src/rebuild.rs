@@ -130,7 +130,7 @@ impl Db {
                 .conn
                 .execute(
                     &format!(
-                        "UPDATE jobs SET stage = 'pending', attempts = 0, last_error = NULL, updated_at = :now,
+                        "UPDATE jobs SET stage = 'pending', attempts = 0, last_error = NULL, error_code = NULL, error_args = NULL, updated_at = :now,
                            priority = CASE WHEN priority < :below THEN priority ELSE priority - :shift END, parts = {parts}
                          WHERE stage = 'stored' AND file_id IN (
                            SELECT f.id FROM files f WHERE f.kind = :kind AND f.cloud = 0 AND ({cond}))"

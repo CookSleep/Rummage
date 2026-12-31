@@ -18,6 +18,8 @@ use crate::db::{Db, DbError, now_ms};
 use crate::jobs::{ENCRYPTED, FAILED, PART_MEDIA};
 use crate::scan::exact_rule;
 
+const RETRYABLE: &str = "j.error_code IS NOT 'encrypted' AND j.last_error IS NOT ?1";
+
 /// 失败文件列表的一行
 #[derive(Debug, Clone, PartialEq)]
 pub struct FailedFile {
@@ -27,6 +29,8 @@ pub struct FailedFile {
     pub kind: String,
     /// 给用户看的中文整句
     pub reason: Option<String>,
+    pub reason_code: Option<String>,
+    pub reason_args: Option<String>,
     /// 失败的时间（Unix 毫秒），与 `file_id` 一起作为分页游标
     pub failed_at: i64,
     /// 能否重试：加密文档不能
@@ -54,7 +58,7 @@ impl Db {
             .conn
             .query_row(
                 &format!(
-                    "SELECT COUNT(*), COUNT(*) FILTER (WHERE j.last_error IS NOT ?1) FROM jobs j WHERE {FAILED}"
+                    "SELECT COUNT(*), COUNT(*) FILTER (WHERE {RETRYABLE}) FROM jobs j WHERE {FAILED}"
                 ),
                 [ENCRYPTED],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -63,39 +67,34 @@ impl Db {
         let files = self
             .conn
             .prepare(&format!(
-                "SELECT f.id, f.name, r.path, f.rel_path, f.kind, j.last_error, j.updated_at, j.stage, j.media_failed
+                "SELECT j.stage, j.attempts, j.last_error, j.error_code, j.error_args, j.media_failed,
+                        f.id, f.name, r.path, f.rel_path, f.kind, j.updated_at, {RETRYABLE}
                  FROM jobs j JOIN files f ON f.id = j.file_id JOIN roots r ON r.id = f.root_id
-                 WHERE {FAILED} AND (?1 IS NULL OR (j.updated_at, f.id) < (?1, ?2))
-                 ORDER BY j.updated_at DESC, f.id DESC LIMIT ?3"
+                 WHERE {FAILED} AND (?2 IS NULL OR (j.updated_at, f.id) < (?2, ?3))
+                 ORDER BY j.updated_at DESC, f.id DESC LIMIT ?4"
             ))
             .and_then(|mut stmt| {
                 stmt.query_map(
                     params![
+                        ENCRYPTED,
                         after.map(|a| a.0),
                         after.map(|a| a.1),
                         i64::try_from(limit).unwrap_or(i64::MAX)
                     ],
                     |row| {
-                        let root: String = row.get(2)?;
-                        let rel: String = row.get(3)?;
-                        let stage: String = row.get(7)?;
-                        let media_failed: i64 = row.get(8)?;
-                        // 已完成、只有内嵌媒体无法识别的文档
-                        let reason: Option<String> = if stage == "failed" {
-                            row.get(5)?
-                        } else {
-                            Some(format!(
-                                "文档中有 {media_failed} 个图片或音视频无法识别，正文可以正常搜索。"
-                            ))
-                        };
+                        let job = crate::JobRow::read(row)?;
+                        let root: String = row.get(8)?;
+                        let rel: String = row.get(9)?;
                         Ok(FailedFile {
-                            file_id: row.get(0)?,
-                            name: row.get(1)?,
+                            file_id: row.get(6)?,
+                            name: row.get(7)?,
                             path: PathBuf::from(root).join(rel),
-                            kind: row.get(4)?,
-                            retryable: reason.as_deref() != Some(ENCRYPTED),
-                            reason,
-                            failed_at: row.get(6)?,
+                            kind: row.get(10)?,
+                            reason: job.last_error,
+                            reason_code: job.reason_code,
+                            reason_args: job.reason_args,
+                            failed_at: row.get(11)?,
+                            retryable: row.get(12)?,
                         })
                     },
                 )?
@@ -116,24 +115,21 @@ impl Db {
                 &format!(
                     "DELETE FROM blacklist WHERE quick_hash IN (
                        SELECT f.quick_hash FROM files f JOIN jobs j ON j.file_id = f.id
-                       WHERE {FAILED} AND j.last_error IS NOT ?2 AND f.quick_hash IS NOT NULL
-                         AND (?1 IS NULL OR f.id = ?1))"
+                       WHERE {FAILED} AND {RETRYABLE} AND f.quick_hash IS NOT NULL
+                         AND (?2 IS NULL OR f.id = ?2))"
                 ),
-                params![file_id, ENCRYPTED],
+                params![ENCRYPTED, file_id],
             )?;
-            // 先放回只有内嵌媒体无法识别的文档：只重算内嵌媒体
-            let partial = tx.execute(
-                "UPDATE jobs SET stage = 'pending', attempts = 0, last_error = NULL, updated_at = ?2, parts = ?3,
-                   media_failed = 0
-                 WHERE stage = 'stored' AND media_failed > 0 AND (?1 IS NULL OR file_id = ?1)",
-                params![file_id, now_ms(), PART_MEDIA],
-            )?;
+            // 已入库的文档只需重算内嵌媒体，其他失败文件重新处理全部内容。
             let n = tx.execute(
-                "UPDATE jobs SET stage = 'pending', attempts = 0, last_error = NULL, updated_at = ?3, parts = 3,
-                   media_failed = 0
-                 WHERE stage = 'failed' AND last_error IS NOT ?2 AND (?1 IS NULL OR file_id = ?1)",
-                params![file_id, ENCRYPTED, now_ms()],
-            )? + partial;
+                &format!(
+                    "UPDATE jobs AS j SET stage = 'pending', attempts = 0, last_error = NULL,
+                       error_code = NULL, error_args = NULL, updated_at = ?3, media_failed = 0,
+                       parts = CASE WHEN stage = 'stored' THEN ?4 ELSE 3 END
+                     WHERE {FAILED} AND {RETRYABLE} AND (?2 IS NULL OR file_id = ?2)"
+                ),
+                params![ENCRYPTED, file_id, now_ms(), PART_MEDIA],
+            )?;
             tx.commit()?;
             Ok(n as u64)
         });
@@ -233,7 +229,7 @@ mod tests {
                 let job = db.claim_job(true, true, true).unwrap().unwrap();
                 let out = Outcome::Failed {
                     quick_hash: Some(vec![hash]),
-                    error: error.into(),
+                    error: crate::Failure::new("ioError", error),
                 };
                 db.apply(&[(job, out)]).unwrap();
             }

@@ -21,7 +21,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use rummage_embed::{Backend, Error as EmbedError, selftest};
-use rummage_proto::params;
+use rummage_proto::{ApiError, ErrorArg, params};
 
 use super::{Engine, EngineSpec, Msg, Released, Shared, Start, int, lock, space_row};
 
@@ -40,8 +40,8 @@ pub(super) fn backend_failed(engine: &Engine, err: &EmbedError) -> bool {
 }
 
 /// 设备丢失或推理进程结束不了：不必查系统日志就持久屏蔽
-pub(super) fn lost(err: &EmbedError) -> bool {
-    matches!(err, EmbedError::DeviceLost(_) | EmbedError::Stuck(_))
+pub(super) fn block_reason(err: &EmbedError) -> Option<&'static str> {
+    matches!(err, EmbedError::DeviceLost(_) | EmbedError::Stuck(_)).then(|| err.reason_code())
 }
 
 /// 明确不是驱动问题的显卡失效：已拔出、算出无效结果、显存不足。只有这些换下一块显卡，其余一律只用 CPU
@@ -51,6 +51,7 @@ fn not_driver(err: &EmbedError) -> bool {
         EmbedError::GpuNotFound(_) | EmbedError::BadVector(_) | EmbedError::OutOfMemory(_)
     )
 }
+
 impl Shared {
     /// 当前的推理引擎，需要时新建；主模型不可用或无法创建时为空
     pub(super) fn engine(&self, out: &Sender<Msg>) -> Option<Arc<Engine>> {
@@ -62,7 +63,10 @@ impl Shared {
         // CPU 的推理进程结束不了：本次运行不再建任何引擎
         if let Some(msg) = lock(&self.dead).clone() {
             *slot = None;
-            self.set_error(Some(msg), out);
+            self.set_error(
+                Some(ApiError::new(ApiError::UNAVAILABLE, msg).with_reason("index.workerStuck")),
+                out,
+            );
             return None;
         }
         let values = lock(&self.params).clone();
@@ -103,13 +107,17 @@ impl Shared {
             Err(err) => {
                 log::error!("无法创建推理后端：{err}");
                 *slot = None;
-                self.set_error(
-                    Some(format!(
-                        "{}目前只能按文件名搜索。请重新启动 Rummage，或在「设置 → 设备」中选择使用 CPU。",
-                        err.user_message()
-                    )),
-                    out,
+                let msg = format!(
+                    "{}目前只能按文件名搜索。请重新启动 Rummage，或在「设置 → 设备」中选择使用 CPU。",
+                    err.user_message()
                 );
+                let mut error = ApiError::new(ApiError::UNAVAILABLE, msg)
+                    .with_reason("index.startFailed")
+                    .arg("cause", ErrorArg::Str(err.reason_code().into()));
+                if let EmbedError::InitTimeout(d) | EmbedError::InferTimeout(d) = err {
+                    error = error.arg("seconds", ErrorArg::Float(d.as_secs_f64()));
+                }
+                self.set_error(Some(error), out);
                 return None;
             }
         };
@@ -180,7 +188,7 @@ impl Shared {
         &self,
         values: &std::collections::BTreeMap<String, rummage_proto::ParamValue>,
         backend: Backend,
-    ) -> Option<String> {
+    ) -> Option<ApiError> {
         let opts = &self.opts;
         let litert = opts.litert.as_ref()?;
         let usable = |b: Backend| (opts.available)(opts.model_paths(b).0, opts.model_files(b).0);
@@ -217,11 +225,17 @@ impl Shared {
             d.all || d.keys.contains(&selftest::report_key(npu))
         };
         if retry && disabled {
-            return Some("NPU 出错，本次运行无法识别文件内容。可在「设置 → 模型」中下载通用模型，改用 GPU 或 CPU；或重新启动 Rummage 再试 NPU。".to_string());
+            return Some(ApiError::new(
+                ApiError::UNAVAILABLE,
+                "NPU 出错，本次运行无法识别文件内容。可在「设置 → 模型」中下载通用模型，改用 GPU 或 CPU；或重新启动 Rummage 再试 NPU。",
+            ).with_reason("index.npuDisabledForSession"));
         }
         (!retry && npu.status != selftest::Status::Skipped).then(|| {
-            "NPU 出错，无法识别文件内容。可在「设置 → 模型」中下载通用模型，改用 GPU 或 CPU。"
-                .to_string()
+            ApiError::new(
+                ApiError::UNAVAILABLE,
+                "NPU 出错，无法识别文件内容。可在「设置 → 模型」中下载通用模型，改用 GPU 或 CPU。",
+            )
+            .with_reason("index.npuUnavailable")
         })
     }
 
@@ -280,7 +294,7 @@ impl Shared {
     /// 查询系统日志要先等几秒让它写入，在释放引擎锁之后进行，不挡住其他线程取引擎
     pub(super) fn engine_failed(&self, engine: &Arc<Engine>, err: &EmbedError, start: Start) {
         if self.drop_engine(engine, err, start) {
-            self.judge_gpu(engine, lost(err), &err.to_string(), start);
+            self.judge_gpu(engine, block_reason(err), &err.to_string(), start);
         }
     }
 
@@ -347,8 +361,8 @@ impl Shared {
         d.failed = Some(g.device_id());
     }
 
-    /// 决定 GPU 是否持久屏蔽（见模块说明）；`lost` 为设备丢失或推理进程结束不了
-    pub(super) fn judge_gpu(&self, engine: &Engine, lost: bool, err: &str, start: Start) {
+    /// 决定 GPU 是否持久屏蔽（见模块说明）；未给出明确原因时先查驱动事件
+    pub(super) fn judge_gpu(&self, engine: &Engine, code: Option<&str>, err: &str, start: Start) {
         let Some(gpu) = &engine.gpu else {
             return;
         };
@@ -356,7 +370,7 @@ impl Shared {
             log::warn!("出错的请求跨过了系统睡眠，只在本次运行内停用显卡。");
             return;
         }
-        let reason = if lost {
+        let reason = if code.is_some() {
             err.to_string()
         } else {
             match (self.opts.driver_events)(start.at) {
@@ -373,7 +387,12 @@ impl Shared {
                 }
             }
         };
-        if let Err(e) = selftest::blacklist_gpu(&self.opts.selftest_cache, gpu, &reason) {
+        if let Err(e) = selftest::blacklist_gpu(
+            &self.opts.selftest_cache,
+            gpu,
+            &reason,
+            code.unwrap_or("driverError"),
+        ) {
             log::warn!("无法写入显卡屏蔽记录：{e}");
         }
     }

@@ -22,8 +22,8 @@ use sha2::{Digest, Sha256};
 #[cfg(target_os = "android")]
 use {
     super::storage::failed,
+    crate::core::error,
     crate::releases::{NETWORK, proxy_route},
-    crate::search::error,
     crate::update_store::{Progress, UPDATE, acquire, busy, save_error, updates_dir},
     reqwest::{Client, StatusCode},
     rummage_proto::ApiError,
@@ -118,9 +118,25 @@ pub fn cleanup(dir: &Path, current: &Version) {
 fn network_error(err: reqwest::Error) -> ApiError {
     log::warn!("下载更新包失败：{err:?}");
     if err.is_timeout() {
-        return error(NETWORK, "下载更新包超时，请重试。");
+        return error(
+            NETWORK,
+            crate::i18n::t(
+                "下载更新包超时，请重试。",
+                "The update download timed out. Try again.",
+                "Истекло время ожидания загрузки обновления. Повторите попытку.",
+            ),
+        )
+        .with_reason("update.downloadTimeout");
     }
-    error(NETWORK, "网络连接失败，请检查网络和代理设置后重试。")
+    error(
+        NETWORK,
+        crate::i18n::t(
+            "网络连接失败，请检查网络和代理设置后重试。",
+            "Connection failed. Check your network and proxy settings and try again.",
+            "Не удалось подключиться. Проверьте сеть и настройки прокси-сервера и повторите попытку.",
+        ),
+    )
+    .with_reason("update.network")
 }
 
 #[cfg(target_os = "android")]
@@ -134,7 +150,15 @@ async fn client<R: Runtime>(app: &AppHandle<R>) -> Result<Client, ApiError> {
         .and_then(|b| b.build())
         .map_err(|err| {
             log::error!("无法创建下载更新用的网络客户端：{err}");
-            error(NETWORK, "无法创建网络连接，请检查代理设置后重试。")
+            error(
+                NETWORK,
+                crate::i18n::t(
+                    "无法创建网络连接，请检查代理设置后重试。",
+                    "Could not create a connection. Check your proxy settings and try again.",
+                    "Не удалось установить соединение. Проверьте настройки прокси-сервера и повторите попытку.",
+                ),
+            )
+            .with_reason("update.client")
         })
 }
 
@@ -148,22 +172,58 @@ async fn fetch_info(client: &Client) -> Result<Info, ApiError> {
         .map_err(network_error)?;
     let status = res.status();
     if status == StatusCode::NOT_FOUND {
-        return Err(error(UPDATE, "未找到更新包信息。"));
+        return Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "未找到更新包信息。",
+                "Update package information was not found.",
+                "Сведения о пакете обновления не найдены.",
+            ),
+        )
+        .with_reason("update.missingInfo"));
     }
     if !status.is_success() {
         return Err(error(
             UPDATE,
-            format!("检查更新包失败：HTTP {}", status.as_u16()),
+            crate::i18n::localized!(
+                "检查更新包失败：HTTP {}",
+                "Update check failed (HTTP {}).",
+                "Не удалось проверить наличие обновлений (HTTP {}).",
+                status.as_u16()
+            ),
+        )
+        .with_reason("update.checkFailed")
+        .arg(
+            "status",
+            rummage_proto::ErrorArg::Int(status.as_u16().into()),
         ));
     }
     let mut body = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(network_error)? {
         if body.len() + chunk.len() > MAX_INFO {
-            return Err(error(UPDATE, "更新包信息的格式不正确。"));
+            return Err(error(
+                UPDATE,
+                crate::i18n::t(
+                    "更新包信息的格式不正确。",
+                    "Invalid update package information.",
+                    "Неверные сведения о пакете обновления.",
+                ),
+            )
+            .with_reason("update.invalidInfo"));
         }
         body.extend_from_slice(&chunk);
     }
-    parse_info(&body).ok_or_else(|| error(UPDATE, "更新包信息的格式不正确。"))
+    parse_info(&body).ok_or_else(|| {
+        error(
+            UPDATE,
+            crate::i18n::t(
+                "更新包信息的格式不正确。",
+                "Invalid update package information.",
+                "Неверные сведения о пакете обновления.",
+            ),
+        )
+        .with_reason("update.invalidInfo")
+    })
 }
 
 /// 下载 APK 到 `part`，返回 SHA-256；大小超出 `android.json` 中的大小时中止
@@ -186,7 +246,17 @@ async fn download(
         log::warn!("下载更新包时服务器返回 {}", res.status());
         return Err(error(
             UPDATE,
-            format!("下载更新包失败：HTTP {}", res.status().as_u16()),
+            crate::i18n::localized!(
+                "下载更新包失败：HTTP {}",
+                "Update download failed (HTTP {}).",
+                "Не удалось скачать обновление (HTTP {}).",
+                res.status().as_u16()
+            ),
+        )
+        .with_reason("update.downloadFailed")
+        .arg(
+            "status",
+            rummage_proto::ErrorArg::Int(res.status().as_u16().into()),
         ));
     }
     let mut hasher = Sha256::new();
@@ -195,7 +265,15 @@ async fn download(
     while let Some(chunk) = res.chunk().await.map_err(network_error)? {
         downloaded += chunk.len() as u64;
         if downloaded > info.size {
-            return Err(error(UPDATE, "更新包校验失败，请重新下载。"));
+            return Err(error(
+                UPDATE,
+                crate::i18n::t(
+                    "更新包校验失败，请重新下载。",
+                    "Update verification failed. Download the package again.",
+                    "Пакет обновления не прошёл проверку. Скачайте его ещё раз.",
+                ),
+            )
+            .with_reason("update.verifyFailed"));
         }
         hasher.update(&chunk);
         file.write_all(&chunk).await.map_err(save_error)?;
@@ -225,7 +303,18 @@ pub async fn update_ready<R: Runtime>(app: AppHandle<R>) -> Result<Option<String
         read_saved(&dir, &current).map(|(meta, _)| meta.version)
     })
     .await
-    .map_err(|err| error(ApiError::INTERNAL, format!("校验更新包异常结束：{err}")))
+    .map_err(|err| {
+        error(
+            ApiError::INTERNAL,
+            crate::i18n::localized!(
+                "校验更新包异常结束：{err}",
+                "Update verification stopped unexpectedly. {err}",
+                "Проверка обновления неожиданно прервалась. {err}"
+            ),
+        )
+        .with_reason("update.verifyFailed")
+        .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+    })
 }
 
 /// 下载 version 对应的 APK 并保存（覆盖旧包），下载进度经 on_progress 传给前端。
@@ -242,10 +331,26 @@ pub async fn update_download<R: Runtime>(
     let info = fetch_info(&client).await?;
     let current = app.package_info().version.clone();
     if parse_version(&info.version).is_none_or(|v| v <= current) {
-        return Err(error(UPDATE, "更新源中暂无新的版本。"));
+        return Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "更新源中暂无新的版本。",
+                "No newer version is available from this source.",
+                "В этом источнике нет более новой версии.",
+            ),
+        )
+        .with_reason("update.noRelease"));
     }
     if parse_version(&info.version) != parse_version(&version) {
-        return Err(error(UPDATE, "更新包信息尚未同步到最新版本，请稍后重试。"));
+        return Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "更新包信息尚未同步到最新版本，请稍后重试。",
+                "Update information is still syncing. Try again later.",
+                "Сведения об обновлении ещё синхронизируются. Повторите попытку позже.",
+            ),
+        )
+        .with_reason("update.syncing"));
     }
     let dir = updates_dir(&app)?;
     tokio::fs::create_dir_all(&dir).await.map_err(save_error)?;
@@ -253,7 +358,15 @@ pub async fn update_download<R: Runtime>(
     let res = download(&client, &info, &part, &on_progress).await;
     let ok = match res {
         Ok(sha) if sha == info.sha256 => Ok(()),
-        Ok(_) => Err(error(UPDATE, "更新包校验失败，请重新下载。")),
+        Ok(_) => Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "更新包校验失败，请重新下载。",
+                "Update verification failed. Download the package again.",
+                "Пакет обновления не прошёл проверку. Скачайте его ещё раз.",
+            ),
+        )
+        .with_reason("update.verifyFailed")),
         Err(err) => Err(err),
     };
     if let Err(err) = ok {
@@ -266,7 +379,18 @@ pub async fn update_download<R: Runtime>(
     }
     tauri::async_runtime::spawn_blocking(move || commit(&dir, &info.version, &info.sha256))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("保存更新包异常结束：{err}")))?
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "保存更新包异常结束：{err}",
+                    "Saving the update stopped unexpectedly. {err}",
+                    "Сохранение обновления неожиданно прервалось. {err}"
+                ),
+            )
+            .with_reason("update.saveFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })?
         .map_err(|err| {
             log::warn!("保存更新包失败：{err}");
             save_error(err)
@@ -282,37 +406,101 @@ pub async fn update_install<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErro
     let current = app.package_info().version.clone();
     let (_, apk) = tauri::async_runtime::spawn_blocking(move || read_saved(&dir, &current))
         .await
-        .map_err(|err| error(ApiError::INTERNAL, format!("校验更新包异常结束：{err}")))?
-        .ok_or_else(|| error(UPDATE, "本地安装包已失效，请重新下载。"))?;
+        .map_err(|err| {
+            error(
+                ApiError::INTERNAL,
+                crate::i18n::localized!(
+                    "校验更新包异常结束：{err}",
+                    "Update verification stopped unexpectedly. {err}",
+                    "Проверка обновления неожиданно прервалась. {err}"
+                ),
+            )
+            .with_reason("update.verifyFailed")
+            .arg("detail", rummage_proto::ErrorArg::Str(err.to_string()))
+        })?
+        .ok_or_else(|| {
+            error(
+                UPDATE,
+                crate::i18n::t(
+                    "本地安装包已失效，请重新下载。",
+                    "The local installer is no longer valid. Download it again.",
+                    "Локальный установщик больше не пригоден для установки. Скачайте его ещё раз.",
+                ),
+            )
+            .with_reason("update.expired")
+        })?;
     let plugin = app.state::<Android<R>>();
-    let allowed = plugin
-        .can_install_packages()
-        .await
-        .map_err(|err| failed("无法读取安装应用的权限，请重试。", err))?;
+    let allowed = plugin.can_install_packages().await.map_err(|err| {
+        failed(
+            crate::i18n::t(
+                "无法读取安装应用的权限，请重试。",
+                "Could not check installation permissions. Try again.",
+                "Не удалось проверить разрешения на установку. Повторите попытку.",
+            ),
+            err,
+        )
+        .with_reason("update.permissionCheck")
+    })?;
     let allowed = allowed
         || plugin.request_install_packages().await.map_err(|err| {
             failed(
-                "无法打开设置页面，请在系统设置中允许 Rummage 安装未知应用。",
+                crate::i18n::t(
+                    "无法打开设置页面，请在系统设置中允许 Rummage 安装未知应用。",
+                    "Allow Rummage to install unknown apps in system settings.",
+                    "Разрешите Rummage устанавливать приложения из неизвестных источников в настройках системы.",
+                ),
                 err,
             )
+            .with_reason("update.permissionSettings")
         })?;
     if !allowed {
-        return Err(error(UPDATE, "需要允许 Rummage 安装应用，才能安装更新。"));
+        return Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "需要允许 Rummage 安装应用，才能安装更新。",
+                "Allow Rummage to install apps before installing the update.",
+                "Перед установкой обновления разрешите Rummage устанавливать приложения.",
+            ),
+        )
+        .with_reason("update.permissionRequired"));
     }
-    let res = plugin
-        .install_apk(&apk)
-        .await
-        .map_err(|err| failed("安装更新失败，请重试。", err))?;
+    let res = plugin.install_apk(&apk).await.map_err(|err| {
+        failed(
+            crate::i18n::t(
+                "安装更新失败，请重试。",
+                "Could not install the update. Try again.",
+                "Не удалось установить обновление. Повторите попытку.",
+            ),
+            err,
+        )
+        .with_reason("update.installFailed")
+    })?;
     match res.status.as_str() {
         "success" => Ok(()),
-        "aborted" => Err(error(UPDATE, "已取消安装更新。")),
+        "aborted" => Err(error(
+            UPDATE,
+            crate::i18n::t(
+                "已取消安装更新。",
+                "Update installation cancelled.",
+                "Установка обновления отменена.",
+            ),
+        )
+        .with_reason("update.cancelled")),
         _ => {
             log::warn!(
                 "安装更新失败：{} {}",
                 res.code,
                 res.message.unwrap_or_default()
             );
-            Err(error(UPDATE, "安装更新失败，请重试。"))
+            Err(error(
+                UPDATE,
+                crate::i18n::t(
+                    "安装更新失败，请重试。",
+                    "Could not install the update. Try again.",
+                    "Не удалось установить обновление. Повторите попытку.",
+                ),
+            )
+            .with_reason("update.installFailed"))
         }
     }
 }

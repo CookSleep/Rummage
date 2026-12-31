@@ -8,6 +8,16 @@
 //! WebView2 的数据目录只能在创建时指定，运行中 SQLite 也锁着文件，所以只在启动时迁移。
 //! 指向的目录无法使用时 `prepare` 返回 `Missing` / `Invalid`，由调用方询问用户（界面进程用 `choose` 弹出对话框），
 //! 再按用户的选择重试或带上 `Fallback` 重新调用；本 crate 不主动弹窗或退出进程
+macro_rules! localized {
+    ($lang:expr, $zh:literal, $en:literal, $ru:literal $(, $arg:expr)* $(,)?) =>{
+        match $lang {
+            crate::Language::ZhCn => format!($zh $(, $arg)*),
+            crate::Language::En => format!($en $(, $arg)*),
+            crate::Language::Ru => format!($ru $(, $arg)*),
+        }
+    };
+}
+
 mod migrate;
 #[cfg(not(windows))]
 #[path = "other.rs"]
@@ -29,6 +39,43 @@ const RUNNING: &str = "data-dir.migrating";
 /// 迁移期间独占打开，防止同时启动的第二个实例也去迁移
 const LOCK: &str = "data-dir.lock";
 
+/// 由界面在启动和选择目录时传入，命令行定位目录使用默认语言。
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Language {
+    #[default]
+    ZhCn,
+    En,
+    Ru,
+}
+
+impl Language {
+    fn text(self, zh: &'static str, en: &'static str, ru: &'static str) -> &'static str {
+        match self {
+            Self::ZhCn => zh,
+            Self::En => en,
+            Self::Ru => ru,
+        }
+    }
+
+    fn location(self, reason: &'static str) -> &'static str {
+        match reason {
+            NETWORK => self.text(reason, "Network locations are not supported.", "Сетевые расположения не поддерживаются."),
+            ROOT => self.text(reason, "Choose a folder below the drive root.", "Выберите папку ниже корневого каталога диска."),
+            PROTECTED => self.text(reason, "Choose a folder outside the user profile root and AppData.", "Выберите папку вне корня профиля пользователя и AppData."),
+            KNOWN => self.text(reason, "Create a subfolder in Downloads, Pictures, Documents or another system folder.", "Создайте вложенную папку в «Загрузках», «Изображениях», «Документах» или другой системной папке."),
+            SYSTEM => self.text(reason, "Choose a folder outside Windows, Program Files and other system locations.", "Выберите папку вне Windows, Program Files и других системных каталогов."),
+            CLOUD => self.text(reason, "Choose a folder outside OneDrive and other cloud services.", "Выберите папку вне OneDrive и других облачных хранилищ."),
+            IN_INSTALL => self.text(reason, "Files in the installation folder may be deleted during uninstallation.", "При удалении Rummage файлы из папки установки могут быть удалены."),
+            SAME => self.text(reason, "This is the current data folder.", "Это текущая папка данных."),
+            NESTED => self.text(reason, "The new and current data folders cannot contain each other.", "Новая и текущая папки данных не могут быть вложены друг в друга."),
+            NOT_EMPTY => self.text(reason, "Choose an empty folder.", "Выберите пустую папку."),
+            NOT_DIR => self.text(reason, "Choose a folder.", "Выберите папку."),
+            INDEXED => self.text(reason, "Choose a location outside indexed folders.", "Выберите расположение вне индексируемых папок."),
+            _ => reason,
+        }
+    }
+}
+
 const NETWORK: &str = "不支持网络位置。";
 const ROOT: &str = "不能使用磁盘根目录。";
 const PROTECTED: &str = "不能使用用户文件夹或 AppData。";
@@ -45,6 +92,22 @@ const INDEXED: &str = "不能选在已被索引的文件夹之内。";
 pub use migrate::dir_stats;
 pub use platform::{can_choose, choose};
 
+/// 无效的是指向文件本身，还是它所指向的数据目录。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidPath {
+    Pointer,
+    DataDir,
+}
+
+impl std::fmt::Display for InvalidPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Pointer => "设置文件",
+            Self::DataDir => "数据目录",
+        })
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("无法确定程序所在目录：{0}")]
@@ -52,11 +115,11 @@ pub enum Error {
     /// 指向的目录不存在或无法访问，例如存储设备未连接
     #[error("找不到数据目录 \"{}\"，存储设备可能未连接。", shown(.0))]
     Missing(PathBuf),
-    /// 指向文件损坏，或指向的位置不能用作数据目录；label、path 说明涉及的文件或目录
-    #[error("{reason}（{label}：{}）", shown(path))]
+    /// 指向文件损坏，或指向的位置不能用作数据目录
+    #[error("{reason}（{kind}：{}）", shown(path))]
     Invalid {
         reason: String,
-        label: &'static str,
+        kind: InvalidPath,
         path: PathBuf,
     },
     /// 所选位置不能作为新数据目录，内容为可直接展示给用户的原因
@@ -368,6 +431,7 @@ fn target_block(to: &Path, current: &Path, base: &Path, dirs: &SystemDirs) -> Op
 
 /// 新数据目录必须是绝对路径、为空或不存在，不在被索引的文件夹之内，且不违反 target_block 中的规则
 fn check_target(
+    lang: Language,
     to: &Path,
     current: &Path,
     base: &Path,
@@ -376,35 +440,40 @@ fn check_target(
 ) -> Result<(), String> {
     let real = normalize(to);
     if !to.is_absolute() || real.components().any(|c| c == Component::ParentDir) {
-        return Err(NOT_DIR.into());
+        return Err(lang.location(NOT_DIR).into());
     }
     if is_network(to) {
-        return Err(NETWORK.into());
+        return Err(lang.location(NETWORK).into());
     }
     let base = normalize(base);
     if let Some(reason) = target_block(&real, &normalize(current), &base, dirs) {
-        return Err(reason.into());
+        return Err(lang.location(reason).into());
     }
     if indexed.iter().any(|dir| real.starts_with(normalize(dir))) {
-        return Err(INDEXED.into());
+        return Err(lang.location(INDEXED).into());
     }
     if to.exists() && !to.is_dir() {
-        return Err(NOT_DIR.into());
+        return Err(lang.location(NOT_DIR).into());
     }
     match fs::read_dir(to).map(|mut entries| entries.next().is_none()) {
         Ok(true) => Ok(()),
-        Ok(false) => Err(NOT_EMPTY.into()),
+        Ok(false) => Err(lang.location(NOT_EMPTY).into()),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!("无法读取所选文件夹：{err}")),
+        Err(err) => Err(localized!(
+            lang,
+            "无法读取所选文件夹：{err}",
+            "Could not read the selected folder. {err}",
+            "Не удалось прочитать содержимое выбранной папки. {err}"
+        )),
     }
 }
 
 /// 读取 data-dir 确定数据目录；不存在时为默认位置
-fn resolve(base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
+fn resolve(lang: Language, base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
     let pointer = base.join(POINTER);
-    let invalid = |reason: String, label, path: &Path| Error::Invalid {
+    let invalid = |reason: String, kind, path: &Path| Error::Invalid {
         reason,
-        label,
+        kind,
         path: path.to_path_buf(),
     };
     let line = match read_pointer(base) {
@@ -412,8 +481,13 @@ fn resolve(base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
         Ok(Some(line)) => line,
         Err(err) => {
             return Err(invalid(
-                format!("无法读取数据目录设置：{err}"),
-                "设置文件",
+                localized!(
+                    lang,
+                    "无法读取数据目录设置：{err}",
+                    "Could not read data folder settings. {err}",
+                    "Не удалось прочитать настройки папки данных. {err}"
+                ),
+                InvalidPath::Pointer,
                 &pointer,
             ));
         }
@@ -421,15 +495,25 @@ fn resolve(base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
     let dir = parse_pointer(base, &line);
     if !dir.is_absolute() {
         return Err(invalid(
-            "数据目录设置中记录的不是有效的文件夹路径。".into(),
-            "设置文件",
+            lang.text(
+                "数据目录设置中记录的不是有效的文件夹路径。",
+                "The saved data folder path is invalid.",
+                "Сохранён неверный путь к папке данных.",
+            )
+            .into(),
+            InvalidPath::Pointer,
             &pointer,
         ));
     }
     if is_network(&dir) {
         return Err(invalid(
-            "数据目录位于网络位置，不支持。".into(),
-            "数据目录",
+            lang.text(
+                "数据目录位于网络位置，不支持。",
+                "Network data folders are not supported.",
+                "Сетевые папки для хранения данных не поддерживаются.",
+            )
+            .into(),
+            InvalidPath::DataDir,
             &dir,
         ));
     }
@@ -438,8 +522,8 @@ fn resolve(base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
     }
     if let Some(reason) = location_block(&normalize(&dir), &normalize(base), dirs) {
         return Err(invalid(
-            format!("数据目录位于不支持的位置。{reason}"),
-            "数据目录",
+            lang.location(reason).to_string(),
+            InvalidPath::DataDir,
             &dir,
         ));
     }
@@ -449,6 +533,7 @@ fn resolve(base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
 /// 确定数据目录，有待迁移的更改时先完成迁移。指向的目录无法使用时：没有 fallback 则返回错误，
 /// 不做任何改动；有则按其改用默认目录
 fn startup(
+    lang: Language,
     base: &Path,
     dirs: &SystemDirs,
     fallback: Option<Fallback>,
@@ -463,13 +548,23 @@ fn startup(
         _ => PathBuf::new(),
     };
     let rows: Vec<(&str, &Path)> = [
-        ("原数据目录", recorded.as_path()),
-        ("默认目录", default.as_path()),
+        (
+            lang.text(
+                "原数据目录",
+                "Original data folder",
+                "Исходная папка данных",
+            ),
+            recorded.as_path(),
+        ),
+        (
+            lang.text("默认目录", "Default folder", "Папка по умолчанию"),
+            default.as_path(),
+        ),
     ]
     .into_iter()
     .filter(|(_, path)| !path.as_os_str().is_empty())
     .collect();
-    let mut dir = match (resolve(base, dirs), fallback) {
+    let mut dir = match (resolve(lang, base, dirs), fallback) {
         (Ok(dir), None | Some(Fallback::Skip)) => dir,
         (Err(err), None) => return (Err(err), Vec::new()),
         // 用户已确认改用默认目录：其间设备即使重新连接也按用户的选择处理
@@ -477,8 +572,15 @@ fn startup(
             let _ = fs::remove_file(base.join(POINTER));
             notices.push(notice(
                 NoticeKind::Warning,
-                "已改用默认数据目录",
-                "原目录中的索引和模型不会转移，需要重新设置文件夹并下载模型。",
+                lang.text(
+                    "已改用默认数据目录",
+                    "Switched to the default data folder", "Выбрана папка данных по умолчанию",
+                ),
+                lang.text(
+                    "原目录中的索引和模型不会转移，需要重新设置文件夹并下载模型。",
+                    "The index and models will stay in the original folder. Set up folders and download models again.",
+                    "Индекс и модели останутся в исходной папке. Заново настройте папки и скачайте модели.",
+                ),
                 &rows,
                 vec![],
             ));
@@ -487,12 +589,24 @@ fn startup(
         (Err(err), Some(Fallback::Skip)) => {
             notices.push(notice(
                 NoticeKind::Warning,
-                "本次使用默认数据目录",
+                lang.text(
+                    "本次使用默认数据目录",
+                    "Using the default data folder for this session",
+                    "До конца сеанса используется папка данных по умолчанию",
+                ),
                 match err {
                     Error::Missing(_) => {
-                        "找不到原数据目录，本次使用默认目录。\n\n重新连接存储设备后，重新启动 Rummage 即可恢复。"
+                        lang.text(
+                            "找不到原数据目录，本次使用默认目录。\n\n重新连接存储设备后，重新启动 Rummage 即可恢复。",
+                            "The original data folder was not found. Rummage is using the default folder for this session.\n\nReconnect the storage device and restart Rummage to restore the original folder.",
+                            "Исходная папка данных не найдена. До конца сеанса Rummage использует папку по умолчанию.\n\nПодключите накопитель и перезапустите Rummage, чтобы вернуться к исходной папке.",
+                        )
                     }
-                    _ => "原数据目录设置无效，本次使用默认目录。",
+                    _ => lang.text(
+                        "原数据目录设置无效，本次使用默认目录。",
+                        "The original data folder settings are invalid. Rummage is using the default folder for this session.",
+                        "Настройки исходной папки данных неверны. До конца сеанса Rummage использует папку по умолчанию.",
+                    ),
                 },
                 &rows,
                 vec![],
@@ -511,19 +625,35 @@ fn startup(
             let _ = fs::remove_file(&pending);
             notices.push(notice(
                 NoticeKind::Warning,
-                "更改数据目录失败",
-                "数据仍在原目录。",
-                &[("原目录", &dir)],
-                vec![format!("原因：无法写入 Rummage 的安装目录（{err}）")],
+                lang.text(
+                    "更改数据目录失败",
+                    "Could not change the data folder",
+                    "Не удалось сменить папку данных",
+                ),
+                lang.text(
+                    "数据仍在原目录。",
+                    "Your data is still in the original folder.",
+                    "Данные остались в исходной папке.",
+                ),
+                &[(
+                    lang.text("原目录", "Original folder", "Исходная папка"),
+                    &dir,
+                )],
+                vec![localized!(
+                    lang,
+                    "原因：无法写入 Rummage 的安装目录（{err}）",
+                    "Could not write to the Rummage installation folder. {err}",
+                    "Не удалось записать данные в папку установки Rummage. {err}"
+                )],
             ));
         }
         Ok(Some(_lock)) => {
             if let Ok(text) = fs::read_to_string(&running) {
-                notices.push(migrate::interrupted(base, &dir, &pointer, &text));
+                notices.push(migrate::interrupted(lang, base, &dir, &pointer, &text));
                 let _ = fs::remove_file(&running);
             }
             if pending.exists() {
-                let (next, result) = migrate::run_pending(base, &dir);
+                let (next, result) = migrate::run_pending(lang, base, &dir);
                 dir = next;
                 notices.push(result);
             }
@@ -543,30 +673,30 @@ pub fn locate() -> Result<PathBuf, Error> {
 /// 迁移前也要能请正在运行的核心退出）
 pub fn current() -> Result<PathBuf, Error> {
     let base = base_dir().map_err(Error::Base)?;
-    resolve(&base, &system_dirs())
+    resolve(Language::ZhCn, &base, &system_dirs())
 }
 
 fn locate_in(base: &Path, dirs: &SystemDirs) -> Result<PathBuf, Error> {
     if base.join(PENDING).exists() || base.join(RUNNING).exists() {
         return Err(Error::Changing);
     }
-    resolve(base, dirs)
+    resolve(Language::ZhCn, base, dirs)
 }
 
 /// 启动时最先调用：确定数据目录，有待迁移的更改时先完成迁移（超过半秒未完成时显示进度框）。
 /// 先不带 fallback 调用；返回 `Missing` / `Invalid` 时询问用户，再重试或带上用户选择的 fallback 调用
-pub fn prepare(fallback: Option<Fallback>) -> Startup {
+pub fn prepare(lang: Language, fallback: Option<Fallback>) -> Startup {
     let (dir, notices) = match base_dir() {
-        Ok(base) => startup(&base, &system_dirs(), fallback),
+        Ok(base) => startup(lang, &base, &system_dirs(), fallback),
         Err(err) => (Err(Error::Base(err)), Vec::new()),
     };
     Startup { dir, notices }
 }
 
 /// 校验新数据目录，不能使用时返回可直接展示给用户的原因。current 为当前数据目录，indexed 为已有的被索引文件夹
-pub fn check(to: &Path, current: &Path, indexed: &[PathBuf]) -> Result<(), Error> {
+pub fn check(lang: Language, to: &Path, current: &Path, indexed: &[PathBuf]) -> Result<(), Error> {
     let base = base_dir().map_err(Error::Base)?;
-    check_target(to, current, &base, &system_dirs(), indexed).map_err(Error::Rejected)
+    check_target(lang, to, current, &base, &system_dirs(), indexed).map_err(Error::Rejected)
 }
 
 /// 待迁移标记的内容，第 4 行为确认时算好的指向文件内容，保证迁移后写入的与确认时一致
@@ -581,8 +711,13 @@ fn pending_text(base: &Path, from: &Path, to: &Path) -> String {
 }
 
 /// 校验后记下待迁移的新目录，由下次启动完成迁移；调用方随后重启应用
-pub fn request_change(to: &Path, current: &Path, indexed: &[PathBuf]) -> Result<(), Error> {
-    check(to, current, indexed)?;
+pub fn request_change(
+    lang: Language,
+    to: &Path,
+    current: &Path,
+    indexed: &[PathBuf],
+) -> Result<(), Error> {
+    check(lang, to, current, indexed)?;
     let base = base_dir().map_err(Error::Base)?;
     write_atomic(&base.join(PENDING), &pending_text(&base, current, to)).map_err(Error::Pending)
 }

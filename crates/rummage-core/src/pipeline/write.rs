@@ -107,7 +107,10 @@ fn retry_each(shared: &Shared, batch: &[(Claimed, Outcome)]) -> bool {
                 .iter()
                 .find_map(|(_, o)| o.quick_hash())
                 .map(<[u8]>::to_vec),
-            error: super::prep::reason::DB_REASON.into(),
+            error: rummage_index::Failure::new(
+                "databaseWriteFailed",
+                super::prep::reason::DB_REASON,
+            ),
         };
         match apply(shared, &db, &[(job.clone(), failed)]) {
             Ok(r) => requeued |= r,
@@ -253,7 +256,7 @@ mod tests {
         };
         let failed = || Outcome::Failed {
             quick_hash: None,
-            error: "坏了。".into(),
+            error: rummage_index::Failure::new("ioError", "坏了。"),
         };
         let mut stale = vec![1, 2, 3];
         let mut batch = vec![

@@ -642,6 +642,7 @@ fn fake_gpu() -> selftest::CandidateReport {
         pci_id: Some("0000:01:00.0".into()),
         driver: Some("1.0".into()),
         status: selftest::Status::Passed,
+        reason_code: None,
         reason: None,
         samples: Vec::new(),
         init_ms: None,
@@ -693,7 +694,10 @@ impl Env {
     /// 改参数并按新设置放回重建（核心修改影响索引的参数时的做法）
     fn set_and_requeue(&self, key: &str, value: ParamValue) -> BTreeMap<String, usize> {
         let p = self.pipeline.as_ref().unwrap();
-        lock(&p.shared.params).insert(key.into(), value);
-        p.requeue(&crate::pipeline::void_kinds(key)).unwrap()
+        let mut values = lock(&p.shared.params);
+        let kinds = affected_index_kinds(key, &values, value);
+        values.insert(key.into(), value);
+        drop(values);
+        p.requeue(&void_kinds(key, kinds)).unwrap()
     }
 }

@@ -1,10 +1,21 @@
 //! 用本机的小型 HTTP 服务测试下载（断点续传、校验失败、文件列表接口），不访问外网
-use std::io::{BufRead, BufReader};
+use std::fs;
+#[cfg(windows)]
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use reqwest::StatusCode;
+use sha2::{Digest, Sha256};
+
+use super::download::status_error;
+use super::files::hex;
 use super::*;
+use crate::proxy::Route;
 
 /// 测试服务的行为
 #[derive(Clone, Default)]
@@ -170,7 +181,7 @@ fn resumes_after_interruption() {
     );
     let dir = crate::test_dir();
     let err = run(&server.base, &[file], dir.path()).unwrap_err();
-    assert!(matches!(err, Error::Failed(_)), "{err}");
+    assert!(matches!(err, Error::Network { .. }), "{err}");
     let part = dir.path().join("m.gguf.part");
     let have = fs::metadata(&part).unwrap().len();
     assert!(have > 0 && have < data.len() as u64, "{have}");
@@ -203,6 +214,30 @@ fn resumes_after_interruption() {
     let before = server.requests.lock().unwrap().len();
     run(&server.base, &[file], dir.path()).unwrap();
     assert_eq!(server.requests.lock().unwrap().len(), before);
+}
+
+#[test]
+fn short_download_reports_size_and_keeps_part() {
+    let file = model("m.gguf", &content(100));
+    let server = serve(content(40), Opts::default());
+    let dir = crate::test_dir();
+    let err = run(&server.base, &[file], dir.path()).unwrap_err();
+    assert_eq!(
+        err,
+        Error::Incomplete {
+            file: file.name,
+            have: 40,
+            size: 100
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        "下载中断（\"m.gguf\" 只收到 40 / 100 字节），请重试，会从中断处继续。"
+    );
+    assert_eq!(
+        fs::read(dir.path().join("m.gguf.part")).unwrap(),
+        content(40)
+    );
 }
 
 #[test]
@@ -254,6 +289,7 @@ fn hash_mismatch_deletes_part() {
     let server = serve(wrong, Opts::default());
     let dir = crate::test_dir();
     let err = run(&server.base, &[file], dir.path()).unwrap_err();
+    assert_eq!(err, Error::Checksum(file.name));
     assert!(err.to_string().contains("不完整或已损坏"), "{err}");
     assert!(!dir.path().join("m.gguf.part").exists());
     assert!(!dir.path().join("m.gguf").exists());
@@ -295,6 +331,7 @@ fn checks_remote_listing() {
         },
     );
     let err = run(&server.base, &[file], other.path()).unwrap_err();
+    assert_eq!(err, Error::RemoteMismatch(file.name));
     assert!(err.to_string().contains("不一致"), "{err}");
     assert_eq!(server.requests.lock().unwrap().len(), 1);
 
@@ -359,6 +396,7 @@ fn modelscope_listing_and_url() {
     );
     let hub = Hub::ModelScope(server.base.clone());
     let err = run_hub(&hub, &[file], other.path()).unwrap_err();
+    assert_eq!(err, Error::RemoteMismatch(file.name));
     assert!(err.to_string().contains("不一致"), "{err}");
 
     // 接口报错（HTTP 200 但 Code 不是 200）：按已知表下载
@@ -384,6 +422,13 @@ fn http_errors_are_sentences() {
         .unwrap()
         .port();
     let err = run(&format!("http://127.0.0.1:{port}"), &[file], dir.path()).unwrap_err();
+    assert!(matches!(
+        err,
+        Error::Network {
+            reason: NetworkError::Refused,
+            ..
+        }
+    ));
     let msg = err.to_string();
     assert!(
         msg.starts_with("连接被拒绝") && msg.ends_with('。'),
@@ -402,7 +447,15 @@ fn http_errors_are_sentences() {
         &mut |_| {},
     )
     .unwrap_err();
+    assert!(matches!(
+        err,
+        Error::Network {
+            reason: NetworkError::ProxyConnect,
+            ..
+        }
+    ));
     assert!(err.to_string().starts_with("无法连接代理服务器"), "{err}");
+    assert_eq!(status_error(StatusCode::NOT_FOUND), Error::NotFound);
     assert_eq!(
         status_error(StatusCode::NOT_FOUND).to_string(),
         "下载源上找不到模型文件，请换一个下载源。"
@@ -471,10 +524,16 @@ fn imports_known_files() {
         &mut |_| {},
     )
     .unwrap_err();
-    assert!(
-        err.to_string()
-            .starts_with("\"odd.gguf\" 不是 Rummage 使用的模型文件"),
-        "{err}"
+    assert_eq!(
+        err,
+        Error::UnknownImport {
+            name: "odd.gguf".into(),
+            expected: vec![fa.name, fb.name]
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        "\"odd.gguf\" 不是 Rummage 使用的模型文件，请选择 \"a.gguf\" 或 \"b.gguf\"。"
     );
     assert!(!other.path().join("a.gguf").exists());
 
@@ -483,6 +542,7 @@ fn imports_known_files() {
     bad[0] ^= 1;
     fs::write(&pa, &bad).unwrap();
     let err = import(&[pa], &[fa, fb], other.path(), &cancel, &mut |_| {}).unwrap_err();
+    assert_eq!(err, Error::ImportMismatch("下载的主模型.gguf".into()));
     assert!(err.to_string().contains("不是所需的版本"), "{err}");
     assert!(!other.path().join("a.gguf").exists());
     assert!(!other.path().join("a.gguf.import.part").exists());
