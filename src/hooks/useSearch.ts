@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
 import type { ImageQuery, SearchResults, SimilarQuery } from '../types'
 import { errorMessage } from '../lib/errors'
 import { toSearchFilter, type Filters } from '../lib/filter'
@@ -17,7 +18,7 @@ const DEBOUNCE_MS = 250
  */
 export function useSearch(text: string, note: string, image: ImageQuery | null, similar: SimilarQuery | null, filters: Filters, minRelevance: number | undefined, connected: boolean) {
   const [results, setResults] = useState<SearchResults | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<unknown>(null)
   const [loading, setLoading] = useState(false)
   const seq = useRef(0)
   // 只是筛选条件、图片变了时不必等防抖
@@ -32,7 +33,7 @@ export function useSearch(text: string, note: string, image: ImageQuery | null, 
     lastNote.current = note
     if (!image && !similar && !q) {
       setResults(null)
-      setError(null)
+      setFailure(null)
       setLoading(false)
       return
     }
@@ -52,13 +53,13 @@ export function useSearch(text: string, note: string, image: ImageQuery | null, 
         .then((r) => {
           if (id !== seq.current) return
           setResults(r)
-          setError(null)
+          setFailure(null)
         })
         .catch((err) => {
           if (id !== seq.current) return
-          console.warn('搜索失败：', err)
+          console.warn('Search failed', err)
           setResults(null)
-          setError(errorMessage(err, '搜索失败，请稍后再试。'))
+          setFailure(err)
         })
         .finally(() => {
           if (id === seq.current) setLoading(false)
@@ -73,5 +74,6 @@ export function useSearch(text: string, note: string, image: ImageQuery | null, 
     // 以图搜图与找相似不折叠，匹配度也不跟随门槛，门槛变化时不必重新搜索
   }, [text, note, image, similar, filters, similar || image ? null : minRelevance, connected])
 
+  const error = failure === null ? null : errorMessage(failure, t('errors.searchFailed'))
   return { results, error, loading }
 }

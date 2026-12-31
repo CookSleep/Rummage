@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { useAppFonts } from './hooks/useAppFonts'
+import { useAppearance } from './hooks/useAppearance'
 import { useCoreStatus } from './hooks/useCoreStatus'
 import { useAutoUpdateCheck, useReleaseUpdates } from './hooks/useReleaseUpdates'
-import { useSetup } from './hooks/useSetup'
+import { useSyncParams } from './hooks/useParamValues'
+import { useSetup, useSetupStore } from './hooks/useSetup'
 import { useSkillAutoUpdate } from './hooks/useSkillAutoUpdate'
 import { isTauri, TITLEBAR_HEIGHT } from './lib/platform'
 import CoreStatusNotice from './components/CoreStatusNotice'
@@ -22,38 +23,36 @@ import UpdateModal from './components/UpdateModal'
  */
 export default function App() {
   const coreStatus = useCoreStatus()
-  const fonts = useAppFonts(coreStatus === 'running')
-  const setup = useSetup(coreStatus === 'running')
+  const preferences = useAppearance(coreStatus === 'running')
+  useSetup(coreStatus === 'running')
+  useSyncParams(coreStatus === 'running')
+  const onboarded = useSetupStore((s) => s.status?.onboarded)
+  const setupError = useSetupStore((s) => s.error)
   const autoCheck = useReleaseUpdates((s) => s.autoCheck)
   // 显示过搜索页后不再退回整页提示：在设置里点“重试”时不关掉设置、不清空搜索
   const [searchShown, setSearchShown] = useState(false)
   useAutoUpdateCheck(isTauri && autoCheck && coreStatus === 'running')
-  useSkillAutoUpdate()
+  useSkillAutoUpdate(preferences.ready)
 
   const page = () => {
-    if (isTauri && setup.status && !setup.status.onboarded) {
+    if (isTauri && onboarded === false) {
       return (
         <Onboarding
-          status={setup.status}
           coreStatus={coreStatus}
-          onStatus={setup.update}
-          onDone={() => setup.update((s) => ({ ...s, onboarded: true }))}
+          language={preferences.appearance.language}
+          onLanguage={(language) => preferences.update({ ...preferences.appearance, language })}
         />
       )
     }
     // 还不知道是否要引导时只显示状态，避免搜索页一闪而过；核心无法启动或读取失败时显示搜索页，
     // 状态在结果区显示，读取失败的原因在设置的设备、模型、网络页显示
-    if (isTauri && !searchShown && !setup.status && !setup.error && coreStatus !== 'failed') return <CoreStatusNotice status={coreStatus} className="min-h-screen px-6" />
+    if (isTauri && !searchShown && onboarded === undefined && !setupError && coreStatus !== 'failed' && coreStatus !== 'protocol_mismatch') return <CoreStatusNotice status={coreStatus} className="min-h-screen px-6" />
     if (!searchShown) setSearchShown(true)
     return (
       <SearchPage
         coreStatus={coreStatus}
-        setup={setup.status}
-        setupError={setup.error}
-        onSetup={setup.update}
-        onSetupRetry={setup.refresh}
-        appearance={fonts.appearance}
-        onAppearance={fonts.update}
+        appearance={preferences.appearance}
+        onAppearance={preferences.update}
       />
     )
   }

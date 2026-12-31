@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../../i18n'
 import { errorMessage } from '../../lib/errors'
+import { HEADER_BUTTON } from '../../lib/uiClasses'
 import { renderMessage } from '../ConfirmDialog'
 import { showToast } from '../Toast'
-import { HEADER_BUTTON, ROW_DESC, ROW_LABEL } from './styles'
+import SettingRow from './SettingRow'
 
 /**
  * Android“资源”页顶部的“后台运行”：是否已不受电池优化限制，没有时可请用户允许。
@@ -11,6 +13,7 @@ import { HEADER_BUTTON, ROW_DESC, ROW_LABEL } from './styles'
  * 部分系统另有自己的后台管控，白名单挡不住，读不到它的状态，只能说明并打开应用信息页由用户放行；引导的最后一步也显示
  */
 export default function BackgroundRunRow() {
+  useLanguage()
   const [granted, setGranted] = useState<boolean | null>(null)
 
   const refresh = useCallback(() => {
@@ -18,7 +21,7 @@ export default function BackgroundRunRow() {
       .then(setGranted)
       .catch((err) => {
         // 按未允许处理，“允许”兼作重试
-        console.warn('无法读取电池优化设置：', err)
+        console.warn('Could not read battery optimization settings', err)
         setGranted(false)
       })
   }, [])
@@ -36,38 +39,39 @@ export default function BackgroundRunRow() {
     invoke<boolean>('request_battery_unrestricted')
       .then(setGranted)
       .catch((err) => {
-        console.warn('无法打开电池优化设置：', err)
-        showToast(errorMessage(err, '无法打开电池优化设置'), 'error')
+        console.warn('Could not open battery optimization settings', err)
+        showToast(errorMessage(err, t('settings.batteryFailed')), 'error')
       })
   }
 
   const openSettings = () => {
     invoke('open_app_settings').catch((err) => {
-      console.warn('无法打开应用信息：', err)
-      showToast(errorMessage(err, '无法打开应用信息'), 'error')
+      console.warn('Could not open app info', err)
+      showToast(errorMessage(err, t('settings.appFailed')), 'error')
     })
   }
 
   return (
-    <div>
-      <div className="mb-1 flex items-center justify-between gap-3">
-        <span className={`min-w-0 truncate ${ROW_LABEL}`}>后台运行</span>
+    <div className="space-y-4">
+      <SettingRow label={t('settings.background')} description={t('settings.backgroundDescription')}>
         <button type="button" disabled={granted !== false} onClick={request} className={HEADER_BUTTON}>
-          {granted ? '已允许' : '允许'}
+          {granted ? t('settings.allowed') : t('settings.allow')}
         </button>
-      </div>
-      <div data-selectable-text className={ROW_DESC}>允许 Rummage 在后台不受电池优化限制，建立索引不会被系统中断。</div>
-      <div className="mb-1 mt-4 flex items-center justify-between gap-3">
-        <span className={`min-w-0 truncate ${ROW_LABEL}`}>系统的后台管控</span>
+      </SettingRow>
+      <SettingRow
+        label={t('settings.restrictions')}
+        description={
+          <div className="space-y-1">
+            <p>{t('settings.systems')}</p>
+            <p>{renderMessage(t('settings.battery'), 'font-semibold')}</p>
+            <p>{t('settings.names')}</p>
+          </div>
+        }
+      >
         <button type="button" onClick={openSettings} className={HEADER_BUTTON}>
-          打开应用信息
+          {t('settings.appInfo')}
         </button>
-      </div>
-      <div data-selectable-text className={`space-y-1 ${ROW_DESC}`}>
-        <p>部分手机系统会在 Rummage 退到后台几秒后暂停它，不受上面的设置影响。</p>
-        <p>{renderMessage('如果锁屏或切到其他应用后进度不动，请在应用信息的「电量」或「电池」中允许 Rummage 在后台运行。', 'font-semibold')}</p>
-        <p>各系统的叫法不同，如“允许后台耗电”“无限制”。</p>
-      </div>
+      </SettingRow>
     </div>
   )
 }

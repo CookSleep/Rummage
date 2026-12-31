@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
+import { t } from '../i18n'
 import type { SetupStatus } from '../types'
 import type { UpdateProgress } from '../lib/clientUpdate'
 import { downloadUpdate, getReadyUpdate, installUpdate } from '../lib/clientUpdate'
@@ -43,7 +44,7 @@ async function readReady() {
   try {
     return await getReadyUpdate()
   } catch (err) {
-    console.warn('检查本地更新包失败：', err)
+    console.warn('Local update check failed', err)
     return null
   }
 }
@@ -63,11 +64,11 @@ export async function startClientUpdateDownload(version: string) {
     await downloadUpdate(version, (progress) => useClientUpdate.setState({ progress }))
     useClientUpdate.setState({ status: 'ready', readyVersion: version })
   } catch (err) {
-    console.warn('下载更新失败：', err)
+    console.warn('Update download failed', err)
     // 保存失败时原有安装包可能已被删除，也可能仍在，按磁盘上的实际情况显示“安装”或“下载”
     const ready = await readReady()
     useClientUpdate.setState({ status: ready ? 'ready' : 'idle', readyVersion: ready ?? '' })
-    showToast(errorMessage(err, '下载更新失败，请重试。'), 'error')
+    showToast(errorMessage(err, t('updates.downloadFailed')), 'error')
   }
 }
 
@@ -78,11 +79,11 @@ export async function startClientUpdateInstall() {
     // 成功时应用会退出并由安装程序重新打开，不会返回
     await installUpdate()
   } catch (err) {
-    console.warn('安装更新失败：', err)
+    console.warn('Update installation failed', err)
     // 安装包可能已在 Rust 侧校验失败并被删除，重新确认后决定显示“安装”还是“下载”
     const version = await readReady()
     useClientUpdate.setState({ status: version ? 'ready' : 'idle', readyVersion: version ?? '' })
-    showToast(errorMessage(err, '安装更新失败，请重试。'), 'error')
+    showToast(errorMessage(err, t('updates.installFailed')), 'error')
   }
 }
 
@@ -112,23 +113,23 @@ export async function requestClientUpdateInstall(latestVersion: string) {
   const outdated = compareVersions(readyVersion, latestVersion) < 0
   if (!busy && !outdated) return void startClientUpdateInstall()
   useClientUpdate.setState({ status: 'ready' })
-  const warning = '后台服务正在下载、导入模型或检测设备。\n\n安装更新会关闭 Rummage 和后台服务，并中断这些操作。'
+  const warning = t('updates.warning')
   const install = () => {
     closeConfirm()
     void startClientUpdateInstall()
   }
   if (!outdated) {
-    useClientUpdate.setState({ confirm: { title: '安装更新', message: warning, confirmText: '安装', danger: true, onConfirm: install } })
+    useClientUpdate.setState({ confirm: { title: t('updates.install'), message: warning, confirmText: t('common.install'), danger: true, onConfirm: install } })
     return
   }
   useClientUpdate.setState({
     confirm: {
-      title: '发现更新的版本',
-      message: `最新版本为 v${latestVersion}，已下载的是 v${readyVersion}。${busy ? `\n\n${warning}` : ''}`,
-      confirmText: '继续安装',
+      title: t('updates.newer'),
+      message: t('updates.ready', { latest: latestVersion, ready: readyVersion, warning: busy ? `\n\n${warning}` : '' }),
+      confirmText: t('updates.continue'),
       danger: busy,
       extra: {
-        label: '下载新版本',
+        label: t('updates.downloadLatest'),
         onClick: () => {
           closeConfirm()
           void startClientUpdateDownload(latestVersion)

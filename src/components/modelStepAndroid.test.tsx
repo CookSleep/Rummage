@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi } from 'vitest'
-import type { ModelFileStatus, SetupStatus } from '../../types'
+import type { ModelFileStatus, SetupStatus } from '../types'
 
 // `isAndroid` 在 src/lib/platform.ts 加载时求值，要在导入被测模块之前改掉 User-Agent
 vi.hoisted(() => {
   Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 17) AppleWebKit/537.36', configurable: true })
 })
 
-import { button, click, device, flush, mockCore, render, selftest, setupStatus, text } from '../../test/tauri'
-import ModelsTab from '../settings/ModelsTab'
-import { NPU_DEVICE, requiredModel } from './ModelDownload'
-import ModelStep from './ModelStep'
-import SelftestStep from './SelftestStep'
-import { selftestText } from '../../lib/device'
+import { button, click, device, flush, mockCore, render, selftest, setupStatus, text } from '../test/tauri'
+import { seedSetup } from '../test/setup'
+import ModelsTab from './settings/ModelsTab'
+import { NPU_DEVICE, requiredModel } from '../lib/models'
+import ModelStep from './onboarding/ModelStep'
+import SelftestStep from './onboarding/SelftestStep'
+import { selftestText } from '../lib/device'
 
 const file = (name: string, ready: boolean): ModelFileStatus => ({ name, bytes: 500 * 2 ** 20, ready, partialBytes: 0, verified: ready ? true : null, url: `https://example.com/${name}` })
 const GENERIC = 'embeddinggemma-2-740m.litertlm'
@@ -61,7 +62,8 @@ describe('Android 的模型', () => {
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="继续下载"]')!)
     expect(calls.find((c) => c.cmd === 'download_models')?.args).toMatchObject({ npu: true })
 
-    const { container } = render(<ModelsTab setup={phone(true, false, { npu: half })} acted={false} onAct={vi.fn()} />)
+    seedSetup(phone(true, false, { npu: half }))
+    const { container } = render(<ModelsTab acted={false} onAct={vi.fn()} />)
     await flush()
     expect(container.textContent).toContain('已暂停：NPU 模型')
     expect([...container.querySelectorAll('button')].some((b) => b.textContent === '继续下载')).toBe(false)
@@ -92,7 +94,8 @@ describe('Android 的模型', () => {
 
   it('设置的模型页列出 NPU 模型与通用模型，各自校验与删除；删除其中一个时说明改用另一个并重建', async () => {
     const calls = mockCore({ verify_model: () => null, delete_model: () => null })
-    render(<ModelsTab setup={phone(true, true)} acted={false} onAct={vi.fn()} />)
+    seedSetup(phone(true, true))
+    render(<ModelsTab acted={false} onAct={vi.fn()} />)
     await flush()
     expect(text()).toContain('NPU 模型')
     expect(text()).toContain('通用模型')

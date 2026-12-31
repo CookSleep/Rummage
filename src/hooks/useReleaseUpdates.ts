@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { create } from 'zustand'
+import { t } from '../i18n'
 import type { ReleaseCache, ReleaseInfo } from '../lib/releaseUpdates'
 import { errorMessage } from '../lib/errors'
 import { readLocal, writeLocal } from '../lib/storage'
@@ -19,7 +20,7 @@ interface ReleaseUpdatesState {
   autoCheck: boolean
   modalOpen: boolean
   // 最近一次检查失败的原因，成功后清空
-  checkError: string
+  checkError: (() => string) | null
 }
 
 /** 版本列表与更新日志弹窗的状态 */
@@ -30,7 +31,7 @@ export const useReleaseUpdates = create<ReleaseUpdatesState>(() => ({
   ignoredVersion: readLocal(IGNORED_KEY) ?? '',
   autoCheck: readLocal(AUTO_CHECK_KEY) !== '0',
   modalOpen: false,
-  checkError: '',
+  checkError: null,
 }))
 
 async function fetchReleasePage(page: number) {
@@ -39,12 +40,12 @@ async function fetchReleasePage(page: number) {
   try {
     return parseReleasePage(JSON.parse(text))
   } catch {
-    throw new Error('版本信息的格式不正确。')
+    throw new Error(t('errors.invalidRelease'))
   }
 }
 
 function applyCache(cache: ReleaseCache) {
-  useReleaseUpdates.setState({ releases: cache.releases, pages: cache.pages, hasMore: cache.hasMore, checkError: '' })
+  useReleaseUpdates.setState({ releases: cache.releases, pages: cache.pages, hasMore: cache.hasMore, checkError: null })
 }
 
 let checking: Promise<ReleaseInfo | undefined> | null = null
@@ -65,7 +66,7 @@ export function checkForUpdates(ttl = RELEASE_CACHE_TTL_MS) {
     } catch (err) {
       // 失败时退回过期缓存，避免弹窗中已显示的内容消失
       if (cache) applyCache(cache)
-      useReleaseUpdates.setState({ checkError: errorMessage(err, '检查更新失败，请稍后再试。') })
+      useReleaseUpdates.setState({ checkError: () => errorMessage(err, t('errors.updateCheck')) })
       throw err
     }
   })().finally(() => {
@@ -120,6 +121,6 @@ export function useAutoUpdateCheck(enabled: boolean) {
   useEffect(() => {
     if (!enabled || autoChecked) return
     autoChecked = true
-    checkForUpdates().catch((err) => console.warn('检查更新失败：', err))
+    checkForUpdates().catch((err) => console.warn('Update check failed', err))
   }, [enabled])
 }

@@ -1,5 +1,5 @@
+import { t } from '../i18n'
 import type { Appearance, FontMode } from '../types'
-import { readLocal, writeLocal } from './storage'
 
 export type FontSlot = 'ui' | 'mono'
 
@@ -19,13 +19,6 @@ const FONT_SLOTS = {
   },
 }
 
-const DEFAULT_APPEARANCE: Appearance = { uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' }
-
-/** 外观设置在本地的缓存键：只为首次绘制前就用上字体，以核心中保存的为准 */
-const APPEARANCE_KEY = 'rummage.appearance'
-
-const FONT_MODES: FontMode[] = ['builtin', 'system', 'custom']
-
 function quoteFontFamily(name: string) {
   return `"${name.replace(/["\\]/g, '\\$&')}"`
 }
@@ -40,7 +33,7 @@ export function buildFontStack(slot: FontSlot, mode: FontMode, name = '') {
 /** 只有内置字体才加载字体文件；本地样式表加载后无法移除，但切到其他字体后 CSS 变量已不再引用内置字体 */
 function applyFont(slot: FontSlot, mode: FontMode, name = '') {
   const cfg = FONT_SLOTS[slot]
-  if (mode === 'builtin') cfg.loadLocal().catch((err) => console.error('本地字体加载失败：', err))
+  if (mode === 'builtin') cfg.loadLocal().catch((err) => console.error('Could not load local font', err))
   document.documentElement.style.setProperty(cfg.cssVar, buildFontStack(slot, mode, name))
 }
 
@@ -50,25 +43,6 @@ export function applyAppearance(a: Appearance) {
 }
 
 export function getFontLabel(mode: FontMode, name = '') {
-  if (mode === 'custom') return name || '自定义'
-  return mode === 'builtin' ? '内置字体' : '系统字体'
-}
-
-/** 读本地缓存；没有、读不到或内容不对时用内置字体 */
-export function loadCachedAppearance(): Appearance {
-  const raw = readLocal(APPEARANCE_KEY)
-  if (!raw) return DEFAULT_APPEARANCE
-  try {
-    const v = JSON.parse(raw)
-    const mode = (m: unknown) => (FONT_MODES.includes(m as FontMode) ? (m as FontMode) : 'builtin')
-    const name = (n: unknown) => (typeof n === 'string' ? n : '')
-    return { uiFont: mode(v?.uiFont), uiFontName: name(v?.uiFontName), monoFont: mode(v?.monoFont), monoFontName: name(v?.monoFontName) }
-  } catch {
-    return DEFAULT_APPEARANCE
-  }
-}
-
-export function saveCachedAppearance(a: Appearance) {
-  // 存储不可用时下次启动先用内置字体，拿到核心中的设置后再切换
-  writeLocal(APPEARANCE_KEY, JSON.stringify(a))
+  if (mode === 'custom') return name || t('common.custom')
+  return mode === 'builtin' ? t('appearance.builtin') : t('appearance.system')
 }

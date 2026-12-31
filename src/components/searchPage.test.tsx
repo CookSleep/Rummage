@@ -4,11 +4,17 @@ import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SearchHit, SearchResults } from '../types'
 
-import { flush, mockCore, render, setupStatus, text, toast, type Handler } from '../test/tauri'
+import { emitEvent, flush, mockCore, render, text, toast, type Handler } from '../test/tauri'
+import { setLanguageMode } from '../i18n'
+import '../test/setup'
+import ResultCard from './ResultCard'
+import ResultGrid from './ResultGrid'
 import SearchPage from './SearchPage'
 import Toaster from './Toast'
 
-const APPEARANCE = { uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
+vi.mock('./ResultGrid', { spy: true })
+
+const APPEARANCE = { language: 'zh-CN', uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
 
 const hit = (fileId: number): SearchHit => ({
   fileId,
@@ -48,9 +54,9 @@ beforeEach(() => {
 })
 
 /** 渲染搜索页并在搜索框中输入 `value`，等防抖后的搜索返回 */
-async function search(value: string, reply: SearchResults) {
-  mockCore({ search: () => reply, get_history: () => [], list_roots: () => [], get_params: () => ({}) })
-  render(<SearchPage coreStatus="running" setup={setupStatus()} setupError="" onSetup={vi.fn()} onSetupRetry={vi.fn()} appearance={APPEARANCE} onAppearance={vi.fn()} />)
+async function search(value: string, reply: SearchResults, run = () => reply) {
+  mockCore({ search: run, get_history: () => [], list_roots: () => [], get_params: () => ({}) })
+  render(<SearchPage coreStatus="running" appearance={APPEARANCE} onAppearance={vi.fn()} />)
   await flush()
   const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
   await act(async () => {
@@ -78,7 +84,7 @@ function paste(el: Element, text: string, files: File[]) {
 /** 渲染空的搜索页，`pasteImage` 处理 `paste_image` 命令 */
 async function renderPage(pasteImage: Handler) {
   const calls = mockCore({ search: () => results(), get_history: () => [], list_roots: () => [], get_params: () => ({}), paste_image: pasteImage })
-  render(<SearchPage coreStatus="running" setup={setupStatus()} setupError="" onSetup={vi.fn()} onSetupRetry={vi.fn()} appearance={APPEARANCE} onAppearance={vi.fn()} />)
+  render(<SearchPage coreStatus="running" appearance={APPEARANCE} onAppearance={vi.fn()} />)
   await flush()
   return calls
 }
@@ -92,6 +98,40 @@ function press(el: Element, key: string) {
 }
 
 describe('SearchPage', () => {
+  it('切换语言刷新筛选和 memo 卡片，保留输入与搜索结果，不重新搜索', async () => {
+    const item = hit(1)
+    const reply = results({ hits: [item] })
+    const run = vi.fn(() => reply)
+    const input = await search('report', reply, run)
+    const card = render(<ResultCard hit={item} index={0} box={{ x: 0, y: 0, width: 260, height: 128, column: 0 }} selected={false} onSelect={vi.fn()} onOpen={vi.fn()} connected />)
+    expect(text(card.container)).toContain('文件名含搜索词')
+    act(() => setLanguageMode('en'))
+    await flush()
+    expect(text(card.container)).toContain('File name match')
+    expect(text()).toContain('All types')
+    expect(input.value).toBe('report')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('输入和选中结果时保持一份快捷键监听，索引进度与无关参数不刷新网格', async () => {
+    const listen = vi.spyOn(window, 'addEventListener')
+    const input = await search('报告', results({ hits: [hit(1)] }))
+    input.focus()
+    press(input, 'ArrowDown')
+    await flush()
+    expect(listen.mock.calls.filter(([name, , capture]) => name === 'keydown' && !capture)).toHaveLength(1)
+    const grid = vi.mocked(ResultGrid)
+    const renders = grid.mock.calls.length
+    expect(renders).toBeGreaterThan(0)
+    await emitEvent('core-event', {
+      type: 'IndexProgress', state: 'running', paused: null, slow: false, failed: 0,
+      total: 10, done: 5, pending: 5, round: { done: 5, total: 10 }, etaS: null, rebuild: null,
+    })
+    expect(text()).toContain('已处理 5 / 10')
+    await emitEvent('core-event', { type: 'ParamsChanged', values: { image_tokens: 560 } })
+    expect(grid.mock.calls.length).toBe(renders)
+  })
+
   it('焦点在搜索框以外的输入框中时，方向键与 Esc 交给输入框', async () => {
     const input = await search('报告', results({ hits: [hit(1), hit(2)] }))
     // 搜索框中按向下键移到结果

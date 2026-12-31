@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { showToast } from '../components/Toast'
 
 /**
@@ -18,10 +19,10 @@ export async function copyText(text: string) {
 export async function copyWithToast(text: string, what: string) {
   try {
     await copyText(text)
-    showToast(`${what}已复制`, 'success')
+    showToast(t('data.copied', { what }), 'success')
   } catch (err) {
     console.warn(err)
-    showToast(`复制${what}失败`, 'error')
+    showToast(t('data.copyFailed', { what }), 'error')
   }
 }
 

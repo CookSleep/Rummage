@@ -1,12 +1,13 @@
+import { t } from '../i18n'
 import type { ConfigImport } from '../types'
 
 /** 导入配置后的胶囊通知，按丢弃的情况拼成一句 */
 export function importMessage(r: ConfigImport) {
   const parts = [
-    r.missing ? `${r.missing} 个文件夹不存在已跳过` : '',
-    r.inaccessible ? `${r.inaccessible} 个文件夹无法访问已跳过` : '',
-    r.failed ? `${r.failed} 个文件夹未能添加` : '',
-    r.droppedParams ? `${r.droppedParams} 项参数无效已跳过` : '',
+    r.missing ? t('data.missing', { count: r.missing }) : '',
+    r.inaccessible ? t('data.inaccessible', { count: r.inaccessible }) : '',
+    r.failed ? t('data.failed', { count: r.failed }) : '',
+    r.droppedParams ? t('data.dropped', { count: r.droppedParams }) : '',
   ].filter(Boolean)
-  return ['配置已导入', ...parts].join('，')
+  return [t('data.imported'), ...parts].join(t('data.separator'))
 }

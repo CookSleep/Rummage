@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
 import { copyText } from './clipboard'
 import { errorMessage } from './errors'
 import { showToast } from '../components/Toast'
@@ -8,13 +9,13 @@ export async function revealFile(fileId: number, path: string) {
   try {
     await invoke('reveal_file', { fileId })
   } catch (err) {
-    console.warn('无法打开文件所在的文件夹：', err)
-    const msg = errorMessage(err, '无法打开文件所在的文件夹')
+    console.warn('Could not open containing folder', err)
+    const msg = errorMessage(err, t('index.revealFailed'))
     try {
       await copyText(path)
-      showToast(`${msg.replace(/。$/, '')}，已复制路径`, 'info')
+      showToast(t('index.copied', { message: msg.replace(/[。.]$/, '') }), 'info')
     } catch (copyErr) {
-      console.warn('复制路径失败：', copyErr)
+      console.warn('Could not copy path', copyErr)
       showToast(msg, 'error')
     }
   }

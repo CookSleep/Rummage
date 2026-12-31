@@ -1,19 +1,20 @@
 import { memo, useState } from 'react'
+import { t, useLanguage } from '../i18n'
 import type { SearchHit } from '../types'
 import type { CardBox } from '../lib/masonry'
 import { CAPTION_HEIGHT, hasThumb } from '../lib/masonry'
 import { abbreviateDir, kindLabel, locatorText, matchPercent, matchText } from '../lib/format'
 import { hitEmbed, hitImageUrl, hitRegion, thumbUrl } from '../lib/media'
 import { CloudIcon, KindIcon, SimilarIcon, UnplugIcon } from './icons'
-import { HoverTip } from './Tip'
+import TooltipButton from './TooltipButton'
 
 /** 网盘占位文件与设备未连接的标记 */
 function Flags({ hit }: { hit: SearchHit }) {
   if (!hit.cloud && !hit.offline) return null
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
       {hit.offline ? <UnplugIcon className="h-3 w-3" /> : <CloudIcon className="h-3 w-3" />}
-      {hit.missing ? '找不到文件夹' : hit.offline ? '设备未连接' : '仅在云端'}
+      {hit.missing ? t('common.folderMissing') : hit.offline ? t('common.offline') : t('common.cloud')}
     </span>
   )
 }
@@ -22,7 +23,7 @@ function Flags({ hit }: { hit: SearchHit }) {
 function Score({ hit }: { hit: SearchHit }) {
   const pct = matchPercent(hit)
   if (!pct) return null
-  return <span className="flex-shrink-0 text-xs font-medium tabular-nums text-blue-500/90 dark:text-blue-400/90">{pct}</span>
+  return <span className="flex-shrink-0 text-xs font-medium tabular-nums text-tone-blue/90">{pct}</span>
 }
 
 /**
@@ -31,20 +32,18 @@ function Score({ hit }: { hit: SearchHit }) {
  */
 function SimilarButton({ kind, onClick, className }: { kind: string; onClick: () => void; className: string }) {
   return (
-    <button
-      type="button"
+    <TooltipButton
       tabIndex={-1}
-      aria-label="找相似"
+      tooltip={t('results.similar')}
       onClick={(e) => {
         e.stopPropagation()
         onClick()
       }}
       onDoubleClick={(e) => e.stopPropagation()}
-      className={`absolute rounded-full bg-white/90 p-1.5 text-gray-500 opacity-0 shadow-sm backdrop-blur-sm transition duration-200 hover:text-blue-500 group-hover:opacity-100 dark:bg-gray-900/90 dark:text-gray-400 dark:hover:text-blue-400 ${className}`}
+      className={`absolute rounded-full bg-surface p-1.5 text-fg-muted opacity-0 shadow-sm backdrop-blur-sm transition duration-200 hover:text-tone-blue group-hover:opacity-100 ${className}`}
     >
       <SimilarIcon kind={kind} className="h-4 w-4" />
-      <HoverTip label="找相似" />
-    </button>
+    </TooltipButton>
   )
 }
 
@@ -63,6 +62,7 @@ interface Props {
 
 // 虚拟化滚动时可视范围内的卡片反复重渲染，props 不变的卡片跳过
 export default memo(function ResultCard({ hit, box, index, selected, onSelect, onOpen, onSimilar, connected }: Props) {
+  useLanguage()
   // 0：命中处的图（长图那一段的裁剪图、视频命中时刻的画面、文档中内嵌的图片或视频），没有时直接是缩略图；1：缩略图；2：都失败，显示类型图标
   const [fallback, setFallback] = useState(0)
   const dir = abbreviateDir(hit.path)
@@ -93,13 +93,13 @@ export default memo(function ResultCard({ hit, box, index, selected, onSelect, o
       onClick={() => onSelect(index)}
       onDoubleClick={() => onOpen(index)}
       style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
-      className={`group absolute overflow-hidden rounded-xl border bg-white transition-shadow duration-200 cursor-pointer hover:shadow-lg dark:bg-gray-900 dark:hover:bg-gray-800/80 ${
+      className={`group absolute overflow-hidden rounded-xl border bg-card transition-shadow duration-200 cursor-pointer hover:shadow-lg dark:hover:bg-gray-800/80 ${
         selected ? 'border-blue-500 ring-2 ring-blue-500/40' : 'border-gray-200 dark:border-white/[0.08]'
       }`}
     >
       {hasThumb(hit.kind) || region ? (
         <>
-          <div className="relative flex items-center justify-center bg-gray-100 dark:bg-black/20" style={{ height: box.height - CAPTION_HEIGHT }}>
+          <div className="relative flex items-center justify-center bg-sunken" style={{ height: box.height - CAPTION_HEIGHT }}>
             {showThumb ? (
               <img
                 src={src}
@@ -116,10 +116,10 @@ export default memo(function ResultCard({ hit, box, index, selected, onSelect, o
             {onSimilar && <SimilarButton kind={hit.kind} onClick={() => onSimilar(index)} className="right-2 top-2" />}
           </div>
           <div className="flex flex-col justify-center px-3" style={{ height: CAPTION_HEIGHT }}>
-            <p className="truncate text-sm font-medium text-gray-800 dark:text-gray-100">{hit.name}</p>
+            <p className="truncate text-sm font-medium text-fg">{hit.name}</p>
             <div className="flex items-center gap-2">
-              <p className="min-w-0 flex-1 truncate text-xs text-gray-400 dark:text-gray-500">
-                {loc && <span className="text-blue-500/80 dark:text-blue-400/80">{loc} · </span>}
+              <p className="min-w-0 flex-1 truncate text-xs text-fg-faint">
+                {loc && <span className="text-tone-blue/80">{loc} · </span>}
                 {[dir, match].filter(Boolean).join(' · ')}
               </p>
               <Score hit={hit} />
@@ -128,15 +128,15 @@ export default memo(function ResultCard({ hit, box, index, selected, onSelect, o
         </>
       ) : (
         <div className="flex h-full flex-col gap-1 p-3">
-          <div className="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg-faint">
             <KindIcon kind={hit.kind} className="h-4 w-4 flex-shrink-0" />
-            <span className="flex-shrink-0 whitespace-nowrap">{kindLabel(hit.kind)}</span>
-            {match && <span className="truncate">· {match}</span>}
-            <span className="ml-auto flex flex-shrink-0 items-center gap-2"><Flags hit={hit} /><Score hit={hit} /></span>
+            <span className="shrink-0">{kindLabel(hit.kind)}</span>
+            {match && <span className="min-w-0 flex-1 truncate">· {match}</span>}
+            <span className="ml-auto flex shrink-0 items-center gap-1"><Flags hit={hit} /><Score hit={hit} /></span>
           </div>
-          <p className="line-clamp-2 break-all text-sm font-medium text-gray-800 dark:text-gray-100">{hit.name}</p>
-          <p className="truncate text-xs text-gray-400 dark:text-gray-500">{dir}</p>
-          {loc && <p className="mt-auto truncate text-xs text-blue-500/80 dark:text-blue-400/80">{loc}</p>}
+          <p className="line-clamp-2 break-all text-sm font-medium text-fg">{hit.name}</p>
+          <p className="truncate text-xs text-fg-faint">{dir}</p>
+          {loc && <p className="mt-auto truncate text-xs text-tone-blue/80">{loc}</p>}
           {onSimilar && <SimilarButton kind={hit.kind} onClick={() => onSimilar(index)} className="bottom-2 right-2" />}
         </div>
       )}

@@ -3,19 +3,21 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { type Handler, button, click, flush, mockCore, render, setupStatus, text, toast } from '../../test/tauri'
+import { seedSetup } from '../../test/setup'
 import Toaster from '../Toast'
 import SettingsModal from './SettingsModal'
 
 const VALUES = { index_documents: true, index_images: true, index_audio: true, index_video: true }
-const APPEARANCE = { uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
+const APPEARANCE = { language: 'zh-CN', uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
 
 /** 打开设置（默认在“文件夹”页） */
 async function open(setParam: Handler, setup = setupStatus()) {
   const calls = mockCore({ param_defs: () => [], get_params: () => VALUES, get_notices: () => [], list_roots: () => [], set_param: setParam })
+  seedSetup(setup)
   render(
     <>
       <Toaster />
-      <SettingsModal onClose={vi.fn()} coreStatus="running" setup={setup} setupError="" onSetup={vi.fn()} onSetupRetry={vi.fn()} appearance={APPEARANCE} onAppearance={vi.fn()} />
+      <SettingsModal onClose={vi.fn()} coreStatus="running" appearance={APPEARANCE} onAppearance={vi.fn()} />
     </>,
   )
   await flush()
@@ -50,7 +52,7 @@ describe('FoldersTab 文件类型开关', () => {
   })
 
   it('已保存但未能安排重建索引时，开关改变并用胶囊通知显示返回的提示', async () => {
-    await open(() => '设置已保存，但未能安排重建索引，请稍后再试。')
+    await open(() => ({ message: '设置已保存，但未能安排重建索引，请稍后再试。' }))
     await click(kind('视频'))
     expect(kind('视频').getAttribute('aria-pressed')).toBe('false')
     expect(toast()).toBe('设置已保存，但未能安排重建索引，请稍后再试')

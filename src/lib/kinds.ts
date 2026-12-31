@@ -1,6 +1,12 @@
+import { t } from '../i18n'
 import type { ParamValues } from '../types'
 
-// 引导与设置中的“文件类型”开关
+// 支持内容索引的种类，顺序与重建提示一致。
+export const CONTENT_KINDS = ['image', 'document', 'audio', 'video'] as const
+
+export function isContentKind(kind: string): kind is typeof CONTENT_KINDS[number] {
+  return CONTENT_KINDS.some((k) => k === kind)
+}
 
 /** 开启内容索引的类型，对应参数 `index_documents`、`index_images`、`index_audio`、`index_video` */
 export interface Kinds {
@@ -38,7 +44,7 @@ export function needsMmproj(kinds: Kinds) {
  * `windowS`、`frames` 为每段视频的秒数与帧数，与 rummage-core `pipeline::VIDEO_PRESETS` 一致，预估索引时间用
  */
 export const VIDEO_PRESETS = [
-  { value: 1, title: '找物体', desc: '找画面里出现过的人和东西，定位最准，用时最短', windowS: 2, frames: 2 },
-  { value: 2, title: '找动作', desc: '能看出动作和前后变化，用时与“找物体”相近', windowS: 4, frames: 4 },
-  { value: 3, title: '找说话内容', desc: '还能按说话内容找，画面查找稍差，用时约为“找物体”的 1.25 倍', windowS: 6, frames: 6 },
+  { value: 1, get title() { return t('folders.objects') }, get desc() { return t('folders.objectsHint') }, windowS: 2, frames: 2 },
+  { value: 2, get title() { return t('folders.actions') }, get desc() { return t('folders.actionsHint') }, windowS: 4, frames: 4 },
+  { value: 3, get title() { return t('folders.speech') }, get desc() { return t('folders.speechHint') }, windowS: 6, frames: 6 },
 ]

@@ -1,5 +1,7 @@
 // 约定：界面进程在 Tauri 命令里拆开核心进程回复的 Result 后再返回，前端不直接接触 IPC 消息，所以这里不定义消息类型。
 
+// 参数与设置
+
 /** 参数值，对应 Rust `rummage_proto::ParamValue`（untagged） */
 export type ParamValue = boolean | number
 
@@ -9,8 +11,9 @@ export type ParamValues = Record<string, ParamValue>
 /** 参数分组，对应 Rust `rummage_proto::Group` */
 export type ParamGroup = 'Search' | 'Index' | 'Resource' | 'Advanced'
 
-/** 参数定义，对应 Rust `rummage_proto::ParamDef`；`kind` 对应 `ParamKind` */
+/** 参数定义，对应 Rust `src-tauri::settings::UiParamDef`；`kind` 对应 `ParamKind` */
 export interface ParamDef {
+  sectionId?: string
   key: string
   group: ParamGroup
   /** 设置页中的小标题，同组同小标题的参数相邻；为空时不在参数列表中显示 */
@@ -28,20 +31,29 @@ export interface ParamDef {
   indexKinds: string[]
   label: string
   help: string
-  basis: string
+  basis?: string
   /** 只在此平台上显示（`android`、`windows`）；为空时各平台都显示 */
   platform: string
 }
 
+// 后台服务连接与错误
+
 /** 核心进程的连接状态，对应 Rust `src-tauri/src/core.rs` 的 `Status` */
-export type CoreStatus = 'starting' | 'running' | 'restarting' | 'failed'
+export type CoreStatus = 'starting' | 'running' | 'restarting' | 'failed' | 'protocol_mismatch'
 
 /** 核心进程返回的错误，对应 Rust `rummage_proto::ApiError` */
 export interface ApiError {
+  reason?: string
+  args?: Record<string, string | number | boolean>
   code: string
   /** 给用户看的中文整句 */
   message: string
 }
+
+/** 对应 Rust `Reply::DoneWithWarning` */
+export type WarningMessage = Pick<ApiError, 'message' | 'reason' | 'args'>
+
+// 搜索结果与片段预览
 
 /** 对应 Rust `rummage_proto::SegmentHit` */
 export interface SegmentHit {
@@ -124,6 +136,8 @@ export interface SearchResults {
 /** 语义检索不可用的原因，对应 Rust `rummage_proto::SemanticUnavailable` */
 export type SemanticUnavailable = 'no_model' | 'images_off' | 'no_mmproj' | 'paused' | 'engine' | 'query_too_long'
 
+// 索引进度、暂停与失败文件
+
 /** 对应 Rust `rummage_proto::IndexState` */
 export type IndexState = 'idle' | 'running' | 'no_model' | 'no_mmproj' | 'error'
 
@@ -152,6 +166,8 @@ export interface IndexCounts {
 
 /** 对应 Rust `rummage_proto::IndexStatus` */
 export interface IndexStatus extends IndexCounts {
+  errorReason?: string
+  errorArgs?: Record<string, string | number | boolean>
   state: IndexState
   paused: PauseReason | null
   /** 手机发热，放慢建立索引；暂停时为 `false` */
@@ -170,6 +186,8 @@ export interface IndexStatus extends IndexCounts {
 
 /** 建立索引失败的文件，对应 Rust `rummage_proto::FailedFile` */
 export interface FailedFile {
+  reasonCode?: string
+  reasonArgs?: Record<string, string | number | boolean>
   fileId: number
   name: string
   path: string
@@ -210,6 +228,8 @@ export interface RebuildStatus {
   byKind: Record<string, number>
 }
 
+// 后台服务事件
+
 /** Tauri 事件 `core-event` 的内容，对应 Rust `rummage_proto::Event`（内部带 `type` 标签），只列出界面用到的 */
 export type CoreEvent =
   | ({ type: 'IndexProgress' } & IndexStatus)
@@ -219,6 +239,8 @@ export type CoreEvent =
   | { type: 'ParamsChanged'; values: ParamValues }
   /** 文件夹被添加、移除或改了排除规则，可能来自命令行或 MCP */
   | { type: 'RootsChanged' }
+
+// 搜索条件与文件夹筛选
 
 /** “找相似的”：用索引中这个片段已存的向量搜索，对应 Rust `rummage_proto::SimilarTo` */
 export interface SimilarTo {
@@ -283,8 +305,12 @@ export interface ImageQuery {
   name: string
 }
 
+// 文件详情与索引目录
+
 /** 对应 Rust `rummage_proto::JobInfo` */
 export interface JobInfo {
+  reasonCode?: string
+  reasonArgs?: Record<string, string | number | boolean>
   stage: 'pending' | 'preprocessing' | 'embedding' | 'stored' | 'failed'
   attempts: number
   /** 给用户看的中文整句 */
@@ -341,6 +367,8 @@ export interface RootInfo {
   scanning: boolean
 }
 
+// 模型下载与网络代理
+
 /** 模型下载源，对应 Rust `rummage_proto::ModelSource` */
 export type ModelSource = { type: 'official' } | { type: 'modelscope' } | { type: 'custom'; url: string }
 
@@ -355,6 +383,8 @@ export interface ProxySetting {
 
 /** 模型下载、导入、校验或删除的进度，对应 Rust `rummage_proto::ModelTask` */
 export interface ModelTask {
+  reason?: string
+  args?: Record<string, string | number | boolean>
   kind: 'download' | 'import' | 'verify' | 'delete'
   state: 'running' | 'done' | 'failed' | 'cancelled'
   phase: 'preparing' | 'checking' | 'downloading' | 'copying'
@@ -371,11 +401,14 @@ export interface ModelTask {
   message: string | null
 }
 
+// 设备检测与选择
+
 /** 对应 Rust `rummage_proto::DeviceStatus` */
 export type DeviceStatus = 'pending' | 'testing' | 'passed' | 'failed' | 'blacklisted' | 'skipped'
 
 /** 一个设备的自检结果，对应 Rust `rummage_proto::DeviceResult` */
 export interface DeviceResult {
+  reasonCode?: string
   /** 设备标识：CPU 为 `cpu`，显卡由描述与 PCI 号组成（同型号的两块卡也不同） */
   id: string
   gpu: boolean
@@ -411,6 +444,7 @@ export type GpuState = 'usable' | 'disabled' | 'absent' | 'blocked'
 
 /** 被屏蔽的显卡，对应 Rust `rummage_proto::BlockedGpu` */
 export interface BlockedGpu {
+  reasonCode?: string
   /** 设备标识，与 `DeviceResult.id` 相同 */
   id: string
   name: string
@@ -421,6 +455,8 @@ export interface BlockedGpu {
 
 /** 对应 Rust `rummage_proto::SelftestStatus` */
 export interface SelftestStatus {
+  reasonCode?: string
+  preferredErrorCode?: string
   running: boolean
   /** 用户选择的设备：`auto`（按检测结果）、`cpu` 或某块显卡的 `DeviceResult.id` */
   preferred: string
@@ -442,6 +478,8 @@ export interface SelftestStatus {
   /** 被屏蔽的显卡，可在设备页解除屏蔽 */
   blocked: BlockedGpu[]
 }
+
+// 模型文件与引导状态
 
 /** 一个模型文件，对应 Rust `rummage_proto::ModelFileStatus` */
 export interface ModelFileStatus {
@@ -479,6 +517,8 @@ export interface SetupStatus {
   proxy: ProxySetting
 }
 
+// 文件统计与索引预估
+
 /** 对应 Rust `rummage_proto::KindTotal` */
 export interface KindTotal {
   files: number
@@ -514,16 +554,24 @@ export interface Estimate {
   freeGb: number | null
 }
 
+// 界面外观
+
 /** 字体来源，对应 Rust `rummage_proto::FontMode` */
 export type FontMode = 'builtin' | 'system' | 'custom'
 
+export type Language = 'zh-CN' | 'en' | 'ru'
+export type LanguageMode = 'auto' | Language
+
 /** 外观设置，对应 Rust `rummage_proto::Appearance`；字体名只在 `custom` 时使用 */
 export interface Appearance {
+  language: LanguageMode
   uiFont: FontMode
   uiFontName: string
   monoFont: FontMode
   monoFontName: string
 }
+
+// 通知与存储占用
 
 /** 设置页顶部的通知，对应 Rust `rummage_proto::Notice` */
 export type Notice = 'db_restored'
@@ -538,6 +586,8 @@ export interface StorageInfo {
   logs: number
   other: number
 }
+
+// Agent 客户端与 Skill
 
 /** “Agent”页的 MCP 客户端，对应 Rust `src-tauri/src/agent.rs` 的 `Client` */
 export type AgentClient = 'claudeCode' | 'codex' | 'claudeDesktop' | 'cursor' | 'vscode' | 'opencode'
@@ -563,6 +613,8 @@ export interface AgentInfo {
   skills: { id: SkillTarget; path: string; state: AgentState }[]
 }
 
+// 数据目录与启动诊断
+
 /** 选好的新数据目录，对应 Rust `src-tauri/src/data.rs` 的 `DataDirChange` */
 export interface DataDirChange {
   from: string
@@ -586,10 +638,14 @@ export interface StartupNotice {
 
 /** 索引数据库能否打开，对应 Rust `src-tauri/src/data.rs` 的 `DbStatus` */
 export interface DbStatus {
+  errorReason?: string
+  errorArgs?: Record<string, string | number | boolean>
   error: string | null
   /** 清除后重建能解决 */
   rebuildable: boolean
 }
+
+// 配置导入与导出
 
 /** 配置文件中的文件夹，对应 Rust `rummage_proto::config::ConfigFolder` */
 export interface ConfigFolder {
@@ -628,5 +684,5 @@ export interface ConfigImport {
   /** 丢弃的参数 */
   droppedParams: number
   /** 参数已保存、但需要告诉用户的情况 */
-  warning: string | null
+  warning: WarningMessage | null
 }

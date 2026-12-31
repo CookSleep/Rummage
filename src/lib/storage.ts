@@ -14,6 +14,6 @@ export function writeLocal(key: string, value: string) {
   try {
     localStorage.setItem(key, value)
   } catch (err) {
-    console.warn('无法保存到本地存储：', err)
+    console.warn('Could not write local storage', err)
   }
 }

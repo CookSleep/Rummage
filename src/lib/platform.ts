@@ -74,7 +74,7 @@ export async function installCloseWatch() {
   let closing: Promise<void> | null = null
   await win.onCloseRequested((e) => {
     e.preventDefault()
-    invoke('close_ack').catch((err) => console.warn('关闭请求回执失败：', err))
+    invoke('close_ack').catch((err) => console.warn('Could not acknowledge close request', err))
     if (closing) return closing
     closing = (async () => {
       if (readLocal(CLOSE_ACTION_KEY) === 'quit') {
@@ -83,13 +83,13 @@ export async function installCloseWatch() {
           return
         } catch (err) {
           // 退出失败时至少关掉窗口，界面进程留在托盘
-          console.error('退出失败，改为只关闭窗口：', err)
+          console.error('Could not quit, closing window', err)
         }
       }
       await beforeClose?.()
       await win.destroy()
     })()
-      .catch((err) => console.error('关闭窗口失败：', err))
+      .catch((err) => console.error('Could not close window', err))
       .finally(() => {
         closing = null
       })
@@ -103,5 +103,5 @@ export function openExternal(url: string) {
     window.open(url, '_blank', 'noopener,noreferrer')
     return
   }
-  invoke('plugin:opener|open_url', { url }).catch((err) => console.error('打开外部链接失败：', err))
+  invoke('plugin:opener|open_url', { url }).catch((err) => console.error('Could not open external link', err))
 }

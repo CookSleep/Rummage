@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../i18n'
 import type { FileInfo, SearchHit } from '../types'
 import { copyWithToast } from '../lib/clipboard'
 import { errorMessage } from '../lib/errors'
@@ -12,14 +13,13 @@ import { CloseIcon, FolderIcon, KindIcon, OpenIcon, PanelCollapseIcon, ShareIcon
 import Preview from './Preview'
 import { HoverTip } from './Tip'
 import PathText from './PathText'
+import TooltipButton from './TooltipButton'
 
 /** 详情栏宽度（px）；窗口不窄于 `PANEL_OVERLAY_BELOW` 时详情栏常驻右侧、网格让出这么宽，否则选中结果后覆盖整个窗口 */
 export const PANEL_WIDTH = 400
 export const PANEL_OVERLAY_BELOW = 900
 /** 建索引期间刷新详情的最短间隔（ms） */
 const REFRESH_MS = 2000
-
-const REVEAL_TEXT = isAndroid ? '在文件管理器中显示' : '在资源管理器中显示'
 
 /** 在 el 中拖选了文字：这时点击不复制、不打开，留给用户复制选中的部分 */
 function selectedIn(el: HTMLElement) {
@@ -32,22 +32,22 @@ function copyField(el: HTMLElement, text: string, what: string) {
   if (!selectedIn(el)) void copyWithToast(text, what)
 }
 
-const COPY_TEXT = 'cursor-pointer text-left transition duration-200 hover:text-blue-500 dark:hover:text-blue-400'
+const COPY_TEXT = 'cursor-pointer text-left transition duration-200 hover:text-tone-blue'
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex gap-3 py-1 text-xs">
-      <dt className="w-14 flex-shrink-0 text-gray-400 dark:text-gray-500">{label}</dt>
-      <dd className="min-w-0 flex-1 text-gray-700 [overflow-wrap:anywhere] dark:text-gray-200">{children}</dd>
-    </div>
+    <>
+      <dt className="min-w-14 whitespace-nowrap text-fg-faint">{label}</dt>
+      <dd className="min-w-0 text-fg-body [overflow-wrap:anywhere]">{children}</dd>
+    </>
   )
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="mb-1 text-xs font-medium text-gray-500 dark:text-gray-400">{title}</h3>
-      <dl>{children}</dl>
+      <h3 className="mb-1 text-xs font-medium text-fg-muted">{title}</h3>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 py-1 text-xs">{children}</dl>
     </section>
   )
 }
@@ -68,7 +68,7 @@ function Details({ hit, query, onOpen, onReveal, onSimilar, onShare }: DetailsPr
   // 默认程序能跳到命中位置时按钮写“打开到 03:12”，打开时由 SearchPage 带上同一个位置
   const at = hitPosition(hit)
   const [canJump, setCanJump] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   // 建索引期间按进度事件递增，触发重新读取详情
   const [tick, setTick] = useState(0)
   const lastFetch = useRef(0)
@@ -84,8 +84,8 @@ function Details({ hit, query, onOpen, onReveal, onSimilar, onShare }: DetailsPr
         setError(null)
       })
       .catch((err) => {
-        console.warn('无法读取文件详情：', err)
-        if (active) setError(errorMessage(err, '无法读取文件详情。'))
+        console.warn('Could not read file details', err)
+        if (active) setError(err ?? new Error(''))
       })
     return () => {
       active = false
@@ -100,7 +100,7 @@ function Details({ hit, query, onOpen, onReveal, onSimilar, onShare }: DetailsPr
       .then((ok) => {
         if (active) setCanJump(ok)
       })
-      .catch((err) => console.warn('无法查询默认程序：', err))
+      .catch((err) => console.warn('Could not find default application', err))
     return () => {
       active = false
     }
@@ -130,58 +130,55 @@ function Details({ hit, query, onOpen, onReveal, onSimilar, onShare }: DetailsPr
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-5 pb-5 [scrollbar-gutter:stable_both-edges]">
         <Preview hit={hit} query={query} onOpen={onOpen} />
 
-        <Section title="文件">
-          <Row label="路径">
-            <button type="button" data-selectable-text onClick={(e) => copyField(e.currentTarget, hit.path, '路径')} className={COPY_TEXT}>
+        <Section title={t('common.file')}>
+          <Row label={t('common.path')}>
+            <button type="button" data-selectable-text onClick={(e) => copyField(e.currentTarget, hit.path, t('common.path'))} className={COPY_TEXT}>
               <PathText path={hit.path} />
-              <HoverTip label="复制路径" />
+              <HoverTip label={t('common.copyPath')} />
             </button>
           </Row>
-          <Row label="类型">{kindLabel(hit.kind)}{info?.ext ? `（.${info.ext}）` : ''}</Row>
-          <Row label="大小">{formatSize(info?.size ?? hit.size)}</Row>
-          <Row label="修改时间">{formatTime(info?.mtime ?? hit.mtime)}</Row>
-          {(hit.kind === 'image' || hit.kind === 'video') && width && height ? <Row label="尺寸">{width} × {height}</Row> : null}
-          {hit.offline && <Row label="位置">{hit.missing ? '找不到所在的文件夹' : '设备未连接'}</Row>}
-          {hit.cloud && <Row label="位置">仅在云端</Row>}
+          <Row label={t('common.type')}>{kindLabel(hit.kind)}{info?.ext ? t('results.extension', { ext: info.ext }) : ''}</Row>
+          <Row label={t('common.size')}>{formatSize(info?.size ?? hit.size)}</Row>
+          <Row label={t('common.modified')}>{formatTime(info?.mtime ?? hit.mtime)}</Row>
+          {(hit.kind === 'image' || hit.kind === 'video') && width && height ? <Row label={t('results.dimensions')}>{width} × {height}</Row> : null}
+          {hit.offline && <Row label={t('results.location')}>{hit.missing ? t('results.missing') : t('common.offline')}</Row>}
+          {hit.cloud && <Row label={t('results.location')}>{t('common.cloud')}</Row>}
         </Section>
 
-        <Section title="索引">
-          {match && <Row label="匹配">{match}</Row>}
-          {matchPercent(hit) && <Row label="匹配度">{matchPercent(hit)}</Row>}
-          {error ? (
-            <Row label="状态">{renderMessage(error, 'font-semibold')}</Row>
+        <Section title={t('results.index')}>
+          {match && <Row label={t('results.matched')}>{match}</Row>}
+          {matchPercent(hit) && <Row label={t('results.match')}>{matchPercent(hit)}</Row>}
+          {error !== null ? (
+            <Row label={t('common.status')}>{renderMessage(errorMessage(error, t('results.readFailed')), 'font-semibold')}</Row>
           ) : !info ? (
-            <Row label="状态">读取中</Row>
+            <Row label={t('common.status')}>{t('results.reading')}</Row>
           ) : (
             <>
-              <Row label="状态">{renderMessage(indexStateText(info), 'font-semibold')}</Row>
-              {info.indexedAt !== null && <Row label="索引时间">{formatTime(info.indexedAt)}</Row>}
-              {info.segments > 0 && <Row label="分段">{info.segments} 段</Row>}
+              <Row label={t('common.status')}>{renderMessage(indexStateText(info), 'font-semibold')}</Row>
+              {info.indexedAt !== null && <Row label={t('results.indexedAt')}>{formatTime(info.indexedAt)}</Row>}
+              {info.segments > 0 && <Row label={t('results.segments')}>{t('results.segmentCount', { count: info.segments })}</Row>}
             </>
           )}
         </Section>
       </div>
 
-      <div className="flex items-center gap-1 border-t border-black/5 px-5 pb-[calc(0.75rem+var(--safe-bottom))] pt-3 dark:border-white/[0.06]">
+      <div className="flex items-center gap-1 border-t border-line px-5 pb-[calc(0.75rem+var(--safe-bottom))] pt-3">
         {canFindSimilar(hit) && (
-          <button type="button" onClick={onSimilar} aria-label="找相似" className={ICON_BUTTON}>
+          <TooltipButton onClick={onSimilar} tooltip={t('results.similar')} className={ICON_BUTTON}>
             <SimilarIcon kind={hit.kind} className="h-4 w-4" />
-            <HoverTip label="找相似" />
-          </button>
+          </TooltipButton>
         )}
         {onShare && (
-          <button type="button" onClick={onShare} aria-label="分享" className={ICON_BUTTON}>
+          <TooltipButton onClick={onShare} tooltip={t('common.share')} className={ICON_BUTTON}>
             <ShareIcon className="h-4 w-4" />
-            <HoverTip label="分享" />
-          </button>
+          </TooltipButton>
         )}
-        <button type="button" onClick={onReveal} aria-label={REVEAL_TEXT} className={ICON_BUTTON}>
+        <TooltipButton onClick={onReveal} tooltip={isAndroid ? t('results.reveal') : t('results.explorer')} className={ICON_BUTTON}>
           <FolderIcon className="h-4 w-4" />
-          <HoverTip label={REVEAL_TEXT} />
-        </button>
+        </TooltipButton>
         <button type="button" onClick={onOpen} className="ml-auto inline-flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-500 px-4 py-2 text-sm font-medium text-white transition duration-200 hover:bg-blue-600">
           <OpenIcon className="h-4 w-4" />
-          {at && canJump ? openAtText(at) : '打开'}
+          {at && canJump ? openAtText(at) : t('common.open')}
         </button>
       </div>
     </>
@@ -189,7 +186,7 @@ function Details({ hit, query, onOpen, onReveal, onSimilar, onShare }: DetailsPr
 }
 
 /** 底部只有图标的次要按钮，说明在气泡里 */
-const ICON_BUTTON = 'rounded-xl p-2.5 text-gray-600 transition duration-200 hover:bg-black/5 dark:text-gray-300 dark:hover:bg-white/10'
+const ICON_BUTTON = 'rounded-xl p-2.5 text-fg-secondary transition duration-200 hover:bg-fill-hover'
 
 interface Props {
   /** 选中的结果；为空时显示占位文字 */
@@ -215,15 +212,16 @@ interface Props {
  * 双击就是指针下那张卡片的原生双击；窄窗口时选中结果后覆盖整个窗口，内部滚动
  */
 export default function DetailPanel({ hit, query, overlay, viewportHeight, connected, onHide, onOpen, onReveal, onSimilar, onShare }: Props) {
+  useLanguage()
   // 长图预览的高度（px，Preview 的 `--long-image-max`）：除去详情栏的标题行与底部按钮（约 140），再留出下面“文件”一节的标题和第一行，
   // 不把文件信息完全挤出可见范围。详情栏可以滚动，窗口很矮时仍保留 320
   const longImageMax = Math.max(320, viewportHeight - 220)
   return (
     <aside
-      aria-label="详情"
+      aria-label={t('results.details')}
       style={{ ...(overlay ? {} : { width: PANEL_WIDTH }), '--long-image-max': `${longImageMax}px` } as CSSProperties & { '--long-image-max': string }}
       className={`fixed bottom-0 right-0 top-0 z-30 flex max-w-full flex-col ${
-        overlay ? 'left-0 bg-gray-50 dark:bg-gray-950' : 'border-l border-white/50 bg-white/90 backdrop-blur-xl ring-1 ring-black/5 dark:border-white/[0.08] dark:bg-gray-900/90 dark:ring-white/10'
+        overlay ? 'left-0 bg-chrome' : 'border-l border-white/50 bg-surface backdrop-blur-xl ring-1 ring-edge dark:border-white/[0.08]'
       }`}
     >
       {/* 收起按钮与收起后的“展开详情栏”按钮同位置、同大小 */}
@@ -231,26 +229,26 @@ export default function DetailPanel({ hit, query, overlay, viewportHeight, conne
         {hit && (
           <>
             <KindIcon kind={hit.kind} className="mt-2 h-5 w-5 flex-shrink-0 text-gray-400" />
-            <button type="button" onClick={(e) => copyField(e.currentTarget, hit.name, '文件名')} className={`mt-2 min-w-0 flex-1 break-all text-sm font-semibold text-gray-800 dark:text-gray-100 ${COPY_TEXT}`}>
+            <button type="button" onClick={(e) => copyField(e.currentTarget, hit.name, t('results.filename'))} className={`mt-2 min-w-0 flex-1 break-all text-sm font-semibold text-fg ${COPY_TEXT}`}>
               {hit.name}
-              <HoverTip label="复制文件名" />
+              <HoverTip label={t('results.copyName')} />
             </button>
           </>
         )}
         <button
           type="button"
           onClick={onHide}
-          aria-label={overlay ? '关闭详情' : '收起详情栏'}
-          className="ml-auto flex-shrink-0 rounded-full border border-transparent p-2 text-gray-400 transition duration-200 hover:bg-black/5 hover:text-gray-600 dark:hover:bg-white/10 dark:hover:text-gray-200"
+          aria-label={overlay ? t('results.closeDetails') : t('results.collapse')}
+          className="btn-icon ml-auto flex-shrink-0 rounded-full border border-transparent p-2"
         >
           {overlay ? <CloseIcon className="h-4 w-4" /> : <PanelCollapseIcon className="h-4 w-4" />}
-          <HoverTip label={overlay ? '关闭（Esc）' : '收起（空格）'} />
+          <HoverTip label={overlay ? t('results.closeEsc') : t('results.collapseSpace')} />
         </button>
       </div>
       {hit ? (
         <Details key={`${hit.fileId}-${connected}`} hit={hit} query={query} onOpen={onOpen} onReveal={onReveal} onSimilar={onSimilar} onShare={onShare} />
       ) : (
-        <p className="flex flex-1 items-center justify-center px-5 pb-16 text-sm text-gray-400 dark:text-gray-500">选择一个结果查看详情</p>
+        <p className="flex flex-1 items-center justify-center px-5 pb-16 text-sm text-fg-faint">{t('results.select')}</p>
       )}
     </aside>
   )

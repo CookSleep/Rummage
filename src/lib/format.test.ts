@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import type { FileInfo, SearchHit } from '../types'
+import { resetLanguageForTests, setLanguageMode } from '../i18n'
 import { abbreviateDir, abbreviateName, abbreviatePath, formatClock, formatDuration, formatSize, highlight, indexStateText, locatorText, lowRelevanceText, matchPercent, matchText, openAtText, trimPeriod, unavailableText } from './format'
 
 describe('abbreviateDir', () => {
@@ -32,6 +33,23 @@ describe('abbreviateName', () => {
 })
 
 describe('locatorText', () => {
+  it('英语和俄语区分单个位置与跨页、跨幻灯片、跨行范围', () => {
+    onTestFinished(resetLanguageForTests)
+    const pages = '{"page_start":3,"page_end":4}'
+    const slides = '{"slide_start":2,"slide_end":5}'
+    const lines = '{"line_start":3,"line_end":8}'
+    setLanguageMode('en')
+    expect(locatorText(pages)).toBe('Pages 3–4')
+    expect(locatorText(slides)).toBe('Slides 2–5')
+    expect(locatorText(lines)).toBe('Lines 3–8')
+    expect(locatorText('{"page_start":3,"page_end":3}')).toBe('Page 3')
+    setLanguageMode('ru')
+    expect(locatorText(pages)).toBe('Стр. 3–4')
+    expect(locatorText(slides)).toBe('Слайды 2–5')
+    expect(locatorText(lines)).toBe('Строки 3–8')
+    expect(locatorText('{"slide_start":2}')).toBe('Слайд 2')
+  })
+
   it('显示标题与行号，格式不对时为空', () => {
     expect(locatorText('{"heading":"安装 > Windows","line_start":3,"line_end":8}')).toBe('安装 > Windows · 第 3–8 行')
     expect(locatorText('{"heading":null,"line_start":5,"line_end":5}')).toBe('第 5 行')
@@ -133,17 +151,17 @@ describe('indexStateText', () => {
 
 describe('unavailableText', () => {
   it('按原因说明语义检索为什么不可用', () => {
-    expect(unavailableText('images_off', '以图搜图')).toBe('尚未选择按内容查找图片，无法以图搜图。可在「设置 → 文件夹」的文件类型中勾选“图片”。')
-    expect(unavailableText('no_mmproj', '以图搜图')).toBe('尚未下载图片与音视频模型，无法以图搜图。可在「设置 → 模型」中下载或导入。')
-    expect(unavailableText('no_model', null)).toBe('尚未下载文字模型，只显示文件名或正文中含有搜索词的结果。可在「设置 → 模型」中下载或导入。')
-    expect(unavailableText('no_model', '以图搜图')).toBe('尚未下载文字模型，无法以图搜图。可在「设置 → 模型」中下载或导入。')
-    expect(unavailableText('paused', null)).not.toContain('内容识别无法使用')
-    expect(unavailableText('paused', '以图搜图')).toContain('完成后才能以图搜图')
-    expect(unavailableText('engine', null)).toBe('内容识别无法使用，只显示文件名或正文中含有搜索词的结果。')
-    expect(unavailableText(null, '以图搜图')).toBe('内容识别无法使用，无法以图搜图。请重新启动 Rummage。')
-    expect(unavailableText('query_too_long', null)).toBe('搜索内容过长，只显示文件名或正文中含有搜索词的结果。请缩短后再试。')
-    expect(unavailableText('query_too_long', '以图搜图')).toBe('搜索内容过长，请缩短后再试。')
-    expect(unavailableText('no_mmproj', '找相似')).toBe('尚未下载图片与音视频模型，无法找相似。可在「设置 → 模型」中下载或导入。')
+    expect(unavailableText('images_off', 'image')).toBe('尚未选择按内容查找图片，无法以图搜图。可在「设置 → 文件夹」的文件类型中勾选“图片”。')
+    expect(unavailableText('no_mmproj', 'image')).toBe('尚未下载图片与音视频模型，无法以图搜图。可在「设置 → 模型」中下载或导入。')
+    expect(unavailableText('no_model', 'text')).toBe('尚未下载文字模型，只显示文件名或正文中含有搜索词的结果。可在「设置 → 模型」中下载或导入。')
+    expect(unavailableText('no_model', 'image')).toBe('尚未下载文字模型，无法以图搜图。可在「设置 → 模型」中下载或导入。')
+    expect(unavailableText('paused', 'text')).not.toContain('内容识别无法使用')
+    expect(unavailableText('paused', 'image')).toContain('完成后才能以图搜图')
+    expect(unavailableText('engine', 'text')).toBe('内容识别无法使用，只显示文件名或正文中含有搜索词的结果。')
+    expect(unavailableText(null, 'image')).toBe('内容识别无法使用，无法以图搜图。请重新启动 Rummage。')
+    expect(unavailableText('query_too_long', 'text')).toBe('搜索内容过长，只显示文件名或正文中含有搜索词的结果。请缩短后再试。')
+    expect(unavailableText('query_too_long', 'image')).toBe('搜索内容过长，请缩短后再试。')
+    expect(unavailableText('no_mmproj', 'similar')).toBe('尚未下载图片与音视频模型，无法找相似。可在「设置 → 模型」中下载或导入。')
   })
 })
 

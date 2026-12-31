@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { t, useLanguage } from '../i18n'
 import { isAndroid, isTauri, setBeforeClose } from '../lib/platform'
 import { readLocal, writeLocal } from '../lib/storage'
 import ConfirmDialog from './ConfirmDialog'
@@ -8,6 +9,7 @@ const SHOWN_KEY = 'rummage.trayHintShown'
 
 /** 第一次关闭窗口时提示 Rummage 仍在后台运行（关闭窗口后界面留在托盘，核心继续建索引），确认后才关闭；Android 上没有托盘，不提示 */
 export default function TrayHint() {
+  useLanguage()
   const [open, setOpen] = useState(false)
   const pending = useRef<{ promise: Promise<void>; resolve: () => void } | null>(null)
 
@@ -41,9 +43,9 @@ export default function TrayHint() {
   }
   return (
     <ConfirmDialog
-      title="Rummage 仍在后台运行"
-      message={'关闭窗口后，Rummage 会在后台继续建立索引。\n\n可从任务栏通知区域的托盘图标重新打开或退出。'}
-      confirmText="知道了"
+      title={t('dialogs.tray')}
+      message={t('dialogs.trayHint')}
+      confirmText={t('common.gotIt')}
       hideCancel
       onConfirm={close}
       onCancel={close}

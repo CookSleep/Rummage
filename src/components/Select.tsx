@@ -1,9 +1,9 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useClickOutside } from '../hooks/useClickOutside'
-import { useMenuPlacement } from '../hooks/useMenuPlacement'
-import { DROPDOWN_PANEL_CLASS, DROPDOWN_SCROLL_CLASS } from '../lib/dropdown'
+import type { CSSProperties, ReactNode } from 'react'
+import { useSelectMenu } from '../hooks/useSelectMenu'
+import { DROPDOWN_OPTION_CLASS, DROPDOWN_PANEL_CLASS, DROPDOWN_SCROLL_CLASS, DROPDOWN_SELECTED_CLASS } from '../lib/dropdown'
 import { ChevronDownIcon } from './icons'
 import { HoverTip } from './Tip'
+import TooltipButton from './TooltipButton'
 
 interface Option<T> {
   label: string
@@ -29,86 +29,55 @@ interface Props<T> {
 }
 
 export const SELECT_CLASS =
-  'w-full rounded-xl border border-transparent bg-black/[0.04] px-3 py-1.5 text-xs text-gray-700 outline-none transition-all duration-200 hover:bg-black/[0.07] focus-visible:ring-2 focus-visible:ring-blue-500/20 dark:bg-white/[0.06] dark:text-gray-200 dark:hover:bg-white/[0.1]'
+  'w-full rounded-xl border border-transparent bg-fill px-3 py-1.5 text-xs text-fg-body outline-none transition-all duration-200 hover:bg-fill-hover focus-visible:ring-2 focus-visible:ring-blue-500/20'
 
 /**
- * 下拉选择：点外面收起；下方空间不够时向上展开（`useMenuPlacement`）。
- * 宽度按最长的选项自适应：所有选项叠在触发器的同一格中，只显示选中的一项；外层给了宽度时填满外层。
- * 键盘：Tab 聚焦，Enter 或空格展开；展开后上下键移动、Enter 或空格选定，Esc 或 Tab 收起
+ * 下拉选择，开关与键盘操作见 `useSelectMenu`。
+ * 宽度按最长的选项自适应：每个选项在触发器的同一格中放一个零高度的占位，文字由伪元素给出（`data-sizer`），
+ * 不进入 `textContent` 与无障碍名称；外层给了宽度时填满外层
  */
 export default function Select<T extends string | number>({ value, onChange, options, disabled, className = SELECT_CLASS, label, tip }: Props<T>) {
-  const [open, setOpen] = useState(false)
-  // 键盘移动到的选项
-  const [active, setActive] = useState(-1)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLDivElement>(null)
-  const selected = options.find((o) => o.value === value)
-  const { maxHeight, placement } = useMenuPlacement(open, triggerRef)
-
-  useClickOutside(containerRef, open, () => setOpen(false))
+  const selectedIdx = options.findIndex((o) => o.value === value)
+  const selected = options[selectedIdx]
+  const menu = useSelectMenu({
+    count: options.length,
+    disabled,
+    startIndex: () => selectedIdx,
+    onEnter: (idx) => {
+      if (options[idx]) onChange(options[idx].value)
+      return true
+    },
+  })
 
   return (
-    <div ref={containerRef} className="relative w-full">
-      <div
-        ref={triggerRef}
-        role="button"
-        tabIndex={disabled ? -1 : 0}
+    <div ref={menu.containerRef} className="relative w-full">
+      <button
+        {...menu.triggerProps}
         aria-label={label}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-disabled={disabled || undefined}
-        onClick={(e) => {
-          if (disabled) return
-          e.preventDefault()
-          e.stopPropagation()
-          if (!open) setActive(options.findIndex((o) => o.value === value))
-          setOpen(!open)
-        }}
-        onKeyDown={(e) => {
-          if (disabled) return
-          // 处理过的按键不再交给外层（搜索页的全局快捷键、设置弹窗的 Esc）
-          const handled = () => {
-            e.preventDefault()
-            e.stopPropagation()
-          }
-          if (e.key === 'Enter' || e.key === ' ') {
-            handled()
-            if (open && options[active]) onChange(options[active].value)
-            if (!open) setActive(options.findIndex((o) => o.value === value))
-            setOpen(!open)
-            return
-          }
-          if (!open) return
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            handled()
-            const step = e.key === 'ArrowDown' ? 1 : -1
-            // 还没有选中项时，下键从第一项、上键从最后一项开始
-            setActive((a) => (a < 0 ? (step > 0 ? 0 : options.length - 1) : (a + step + options.length) % options.length))
-          } else if (e.key === 'Escape') {
-            handled()
-            setOpen(false)
-          } else if (e.key === 'Tab') {
-            setOpen(false)
-          }
-        }}
-        className={`flex w-full cursor-pointer select-none items-center justify-between gap-1 ${className} ${disabled ? '!cursor-not-allowed !bg-gray-100/50 !opacity-50 dark:!bg-white/[0.05]' : ''}`}
+        className={`flex w-full cursor-pointer select-none items-center justify-between gap-1 text-left ${className} ${disabled ? '!cursor-not-allowed !bg-fill !opacity-50' : ''}`}
       >
         <span className="grid min-w-0">
+          <span className="col-start-1 row-start-1 truncate" style={selected?.style}>
+            {selected ? (selected.display ?? selected.label) : value}
+          </span>
           {options.map((o) => (
-            <span key={o.value} aria-hidden={o.value !== value} className={`col-start-1 row-start-1 truncate ${o.value === value ? '' : 'invisible'}`} style={o.style}>
-              {o.display ?? o.label}
-            </span>
+            <span
+              key={o.value}
+              aria-hidden
+              data-sizer={o.display ?? o.label}
+              className="pointer-events-none invisible col-start-1 row-start-1 h-0 overflow-hidden whitespace-nowrap after:content-[attr(data-sizer)]"
+              style={o.style}
+            />
           ))}
-          {!selected && <span className="col-start-1 row-start-1 truncate">{value}</span>}
         </span>
-        <ChevronDownIcon className={`h-3.5 w-3.5 flex-shrink-0 text-gray-400 transition-transform duration-200 dark:text-gray-500 ${open ? 'rotate-180' : ''}`} />
-        {tip && <HoverTip label={tip} hide={open} longPress />}
-      </div>
+        <ChevronDownIcon className={`h-3.5 w-3.5 flex-shrink-0 text-fg-faint transition-transform duration-200 ${menu.open ? 'rotate-180' : ''}`} />
+        {tip && <HoverTip label={tip} hide={menu.open} longPress />}
+      </button>
 
-      {open && (
+      {menu.open && (
         <div
-          className={`absolute z-50 w-full ${DROPDOWN_PANEL_CLASS} ${placement === 'top' ? 'bottom-full mb-1.5 animate-dropdown-up' : 'top-full mt-1.5 animate-dropdown-down'}`}
-          style={{ maxHeight }}
+          className={`absolute z-50 w-full ${DROPDOWN_PANEL_CLASS} ${menu.placement === 'top' ? 'bottom-full mb-1.5 animate-dropdown-up' : 'top-full mt-1.5 animate-dropdown-down'}`}
+          style={{ maxHeight: menu.maxHeight }}
         >
           <div role="listbox" className={DROPDOWN_SCROLL_CLASS}>
             {options.map((o, i) => (
@@ -119,29 +88,25 @@ export default function Select<T extends string | number>({ value, onChange, opt
                 onClick={(e) => {
                   e.preventDefault()
                   onChange(o.value)
-                  setOpen(false)
+                  menu.setOpen(false)
                 }}
-                onMouseMove={() => setActive(i)}
-                // 选项多到出现滚动条时，键盘移到的选项保持可见
-                ref={i === active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
-                className={`flex min-h-9 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition-colors ${o.value === value ? 'bg-black/[0.05] font-medium text-blue-600 dark:bg-white/[0.08] dark:text-blue-400' : `text-gray-700 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-white/[0.06] ${i === active ? 'bg-gray-50 dark:bg-white/[0.06]' : ''}`}`}
+                {...menu.optionProps(i)}
+                className={`${DROPDOWN_OPTION_CLASS} cursor-pointer ${o.value === value ? DROPDOWN_SELECTED_CLASS : `text-fg-body hover:bg-fill ${i === menu.active ? 'bg-fill' : ''}`}`}
               >
                 <span className="min-w-0 truncate" style={o.style}>{o.label}</span>
                 {o.action && (
-                  <button
-                    type="button"
-                    aria-label={o.action.label}
+                  <TooltipButton
+                    tooltip={o.action.label}
                     onClick={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
                       o.action?.onClick()
-                      setOpen(false)
+                      menu.setOpen(false)
                     }}
-                    className="relative -my-1 -mr-1.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-gray-400 transition hover:bg-black/[0.06] hover:text-gray-600 dark:text-gray-500 dark:hover:bg-white/[0.08] dark:hover:text-gray-200"
+                    className="btn-icon relative -my-1 -mr-1.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md"
                   >
                     {o.action.icon}
-                    <HoverTip label={o.action.label} />
-                  </button>
+                  </TooltipButton>
                 )}
               </div>
             ))}

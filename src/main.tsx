@@ -14,11 +14,11 @@ if (isTauri) {
     document.documentElement.dataset.titlebar = ''
     document.documentElement.style.setProperty('--safe-top', `${TITLEBAR_HEIGHT}px`)
   }
-  void installCloseWatch().catch((err) => console.error('注册关闭回执失败：', err))
+  void installCloseWatch().catch((err) => console.error('Could not register close handler', err))
 }
 if (isTauri && isAndroid) {
   installSafeArea()
-  void installBackButton().catch((err) => console.error('注册返回键处理失败：', err))
+  void installBackButton().catch((err) => console.error('Could not register back handler', err))
 }
 
 createRoot(document.getElementById('root')!).render(

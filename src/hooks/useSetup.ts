@@ -1,49 +1,75 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import type { SetupStatus } from '../types'
-import { errorMessage } from '../lib/errors'
+import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
+import { t } from '../i18n'
+import type { ModelTask, SetupStatus } from '../types'
+import { errorMessage, formatModelTaskMessage } from '../lib/errors'
 import { isTauri } from '../lib/platform'
-import { useCoreEvent } from './useCoreEvent'
+import { subscribeCoreEvent } from './useCoreEvent'
 
-/**
- * 引导状态：核心连上时用 `setup_status` 取一次，之后跟随 `core-event` 中的 `ModelTask`、`Selftest` 更新对应部分。
- * 第一次连上之前为空；断开后保留上次的值（App 据此决定显示引导还是搜索页，置空会卸载当前页面）。模型任务结束后再取一次，更新模型文件是否可用。`error` 为读取失败的原因（如索引数据库不可用），没有时为空串
- */
+interface SetupState {
+  status: Omit<SetupStatus, 'task'> | null
+  task: ModelTask | null
+  error: (() => string) | null
+}
+
+export const useSetupStore = create<SetupState>(() => ({ status: null, task: null, error: null }))
+
+// 模型页只关心任务的起止与结果，字节数和速度由进度条独立订阅。
+export function useModelTask() {
+  return useSetupStore(useShallow(({ task }) => task && { kind: task.kind, state: task.state, message: formatModelTaskMessage(task) }))
+}
+
+let pending: Partial<SetupStatus> | null = null
+
+/** 快照到达前也可能收到任务进度或保存代理，只合并在途期间变化的字段。 */
+export function updateSetup(change: Partial<Pick<SetupStatus, 'onboarded' | 'proxy' | 'selftest'>>) {
+  if (pending) Object.assign(pending, change)
+  const status = useSetupStore.getState().status
+  if (status) useSetupStore.setState({ status: { ...status, ...change } })
+}
+
+export function refreshSetup() {
+  const changes: Partial<SetupStatus> = {}
+  pending = changes
+  invoke<SetupStatus>('setup_status')
+    .then((snapshot) => {
+      if (pending !== changes) return
+      pending = null
+      const { task, ...status } = { ...snapshot, ...changes }
+      useSetupStore.setState({ status, task, error: null })
+    })
+    .catch((err) => {
+      if (pending !== changes) return
+      pending = null
+      console.warn('Could not read setup status', err)
+      useSetupStore.setState({ error: () => errorMessage(err, t('errors.setup')) })
+    })
+}
+
+/** 断开时保留当前页面，重连后再读取设备与模型。 */
 export function useSetup(connected: boolean) {
-  const [status, setStatus] = useState<SetupStatus | null>(null)
-  const [error, setError] = useState('')
-
-  const refresh = useCallback(() => {
-    invoke<SetupStatus>('setup_status')
-      .then((s) => {
-        setStatus(s)
-        setError('')
-      })
-      .catch((err) => {
-        console.warn('无法获取引导状态：', err)
-        setError(errorMessage(err, '无法读取设备与模型的状态，请重试。'))
-      })
-  }, [])
-
-  useCoreEvent((ev) => {
-    if (ev.type === 'ModelTask') {
-      const { type: _, ...task } = ev
-      setStatus((s) => s && { ...s, task })
-      if (task.state !== 'running') refresh()
-      return
-    }
-    if (ev.type === 'Selftest') {
-      const { type: _, ...selftest } = ev
-      setStatus((s) => s && { ...s, selftest })
-    }
-  })
-
   useEffect(() => {
-    if (isTauri && connected) refresh()
-  }, [connected, refresh])
+    if (!isTauri || !connected) return
+    const unsubscribe = subscribeCoreEvent((ev) => {
+      if (ev.type === 'ModelTask') {
+        const { type, ...task } = ev
+        if (pending) pending.task = task
+        useSetupStore.setState({ task })
+        if (task.state !== 'running') refreshSetup()
+      }
+      if (ev.type === 'Selftest') {
+        const { type, ...selftest } = ev
+        updateSetup({ selftest })
+      }
+    })
+    refreshSetup()
+    return () => {
+      pending = null
+      unsubscribe()
+    }
+  }, [connected])
 
-  // 还没取到时不改
-  const update = useCallback((fn: (s: SetupStatus) => SetupStatus) => setStatus((s) => s && fn(s)), [])
-
-  return { status, error, update, refresh }
+  useEffect(() => () => useSetupStore.setState(useSetupStore.getInitialState()), [])
 }

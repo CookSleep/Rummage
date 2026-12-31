@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { BlockedGpu, DeviceResult, ParamValues, SelftestStatus, SetupStatus } from '../types'
 import { isAndroid } from './platform'
 
@@ -35,16 +36,14 @@ export function speedStale(d: DeviceResult, values: ParamValues | null) {
 }
 
 /** 检测结果中的耗时是修改参数前测得的 */
-export const SPEED_STALE_TEXT = '参数已修改，以下耗时为修改前的结果，重新检测后更新'
 
 /** 引导与设备页共用的检测设备说明。Android 上按装好的模型说明测哪些设备：CPU 与 GPU 用通用模型，NPU 用 NPU 模型 */
-export function selftestText(s: SetupStatus) {
-  if (!isAndroid) return '用 CPU 和每块显卡计算几条样本，确认结果正确并测速，选用最快的设备，约需几分钟。'
+export function selftestText(s: Pick<SetupStatus, 'model' | 'npu'>) {
+  if (!isAndroid) return t('devices.desktop')
   const npu = Boolean(s.npu?.ready)
-  if (npu && !s.model.ready) return '用 NPU 计算几条样本，确认结果正确并测速，约需几分钟。CPU 和 GPU 要用通用模型，下载后才会检测。'
-  return `用 ${npu ? 'CPU、GPU 和 NPU' : 'CPU 和 GPU'} 计算几条样本，确认结果正确并测速，选用最快的设备，约需几分钟。`
+  if (npu && !s.model.ready) return t('devices.npu')
+  return t('devices.mobile', { devices: npu ? t('devices.all') : t('devices.both') })
 }
-
 
 /** 用户没有选择只用 CPU，却用 CPU 建立索引的原因，见 `cpuFallbackReason` */
 export type CpuFallback = 'detecting' | 'gpusOff' | 'notDetected' | 'stale' | 'failed' | 'blocked'
@@ -52,20 +51,20 @@ export type CpuFallback = 'detecting' | 'gpusOff' | 'notDetected' | 'stale' | 'f
 /** 原因的文字，放在“正在用 CPU 建立索引”后的括号中 */
 export const CPU_FALLBACK_TEXT: Record<CpuFallback, string> = isAndroid
   ? {
-      detecting: '正在检测 GPU 与 NPU',
-      gpusOff: 'GPU 或 NPU 出现问题',
-      notDetected: '尚未检测 GPU 与 NPU',
-      stale: '尚未重新检测 GPU 与 NPU',
-      failed: 'GPU 与 NPU 检测未通过',
-      blocked: 'GPU 与 NPU 已屏蔽',
+      get detecting() { return t('devices.testingMobile') },
+      get gpusOff() { return t('devices.issueMobile') },
+      get notDetected() { return t('devices.pendingMobile') },
+      get stale() { return t('devices.staleMobile') },
+      get failed() { return t('devices.failedMobile') },
+      get blocked() { return t('devices.blockedMobile') },
     }
   : {
-      detecting: '正在检测显卡',
-      gpusOff: '显卡出现问题',
-      notDetected: '尚未检测显卡',
-      stale: '尚未重新检测显卡',
-      failed: '显卡检测未通过',
-      blocked: '显卡已屏蔽',
+      get detecting() { return t('devices.testingGpu') },
+      get gpusOff() { return t('devices.issueGpu') },
+      get notDetected() { return t('devices.pendingGpu') },
+      get stale() { return t('devices.staleGpu') },
+      get failed() { return t('devices.failedGpu') },
+      get blocked() { return t('devices.blockedGpu') },
     }
 
 /**
@@ -84,7 +83,7 @@ export function switchedDevice(st: SelftestStatus | null | undefined): { from: s
 
 /** 设备页、引导中说明换了设备的整句；设备名用「」 */
 export function switchedText(s: { from: string; to: string }) {
-  return `「${s.from}」出现问题，已改用「${s.to}」。`
+  return t('devices.switched', { from: s.from, to: s.to })
 }
 
 /**
@@ -114,7 +113,7 @@ export function cpuFallbackReason(st: SelftestStatus | null | undefined): CpuFal
  */
 export function indexDevice(st: SelftestStatus | null | undefined): { name: string; why: string } | null {
   const s = switchedDevice(st)
-  if (s) return { name: s.to, why: `「${s.from}」出现问题` }
+  if (s) return { name: s.to, why: t('devices.issue', { device: s.from }) }
   const r = cpuFallbackReason(st)
   return r && st ? { name: cpuName(st), why: CPU_FALLBACK_TEXT[r] } : null
 }
@@ -129,5 +128,33 @@ export function blockedName(b: BlockedGpu, st: SelftestStatus) {
 /** 设备名称；有同型号的显卡时附上 PCI 号区分（去掉开头的域号 `0000:`），如“RTX 3070（PCI 01:00.0）” */
 export function deviceName(d: Named, all: Named[]) {
   if (!d.gpu || !d.pciId || all.filter((x) => x.gpu && x.name === d.name).length < 2) return d.name
-  return `${d.name}（PCI ${d.pciId.replace(/^0000:/, '')}）`
+  return t('devices.pci', { name: d.name, id: d.pciId.replace(/^0000:/, '') })
+}
+
+/** 实际生效的设备及原因：与核心选择后端的规则一致，选了 CPU、没有检测过或选中的显卡不能用时都用 CPU */
+export function effectiveDevice(st: SelftestStatus): { id?: string; gpu: boolean; name: string; reason: string } {
+  const cpu = (reason: string) => ({ gpu: false, name: cpuName(st), reason })
+  if (st.preferred === 'cpu') return cpu(t('devices.cpuSelected'))
+  if (!st.devices.length) return cpu(t('devices.pending'))
+  const d = st.selected !== null ? st.devices[st.selected] : undefined
+  if (!d) return cpu(t('devices.tryCpu'))
+  // 设备本次运行中出了问题时，核心已把选中项改为改用的设备；按它现在的情况说明之后能否再用
+  const s = switchedDevice(st)
+  if (s) {
+    const state = st.devices.find((x) => x.id === st.failed)?.state
+    const reason = st.blocked.some((b) => b.id === st.failed)
+      ? t('devices.unblockHint', { device: s.from })
+      : state === 'absent'
+        ? t('devices.absent', { device: s.from })
+        : t('devices.disabled', { device: s.from })
+    return { id: d.id, gpu: d.gpu, name: s.to, reason }
+  }
+  // 显卡出现可能与驱动有关的问题（如列出显卡时卡住）：本次运行所有显卡都停用
+  if (st.gpusOff) return cpu(isAndroid ? t('devices.offMobile') : t('devices.offGpu'))
+  if (st.preferred !== 'auto' && !st.preferredError && !st.preferredErrorCode) return { id: d.id, gpu: d.gpu, name: deviceName(d, st.devices), reason: isAndroid ? t('devices.deviceSelected') : t('devices.gpuSelected') }
+  if (d.gpu) return { id: d.id, gpu: true, name: deviceName(d, st.devices), reason: t('devices.fastest') }
+  if (cpuFaster(st)) return cpu(isAndroid ? t('devices.fasterMobile') : t('devices.fasterGpu'))
+  if (st.devices.some((x) => x.gpu)) return cpu(isAndroid ? t('devices.noFasterMobile') : t('devices.noFasterGpu'))
+  if (isAndroid) return cpu(st.blocked.length ? t('devices.unblockMobile') : t('devices.noMobile'))
+  return cpu(st.blocked.length ? t('devices.unblockGpu') : t('devices.noGpu'))
 }

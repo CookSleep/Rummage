@@ -10,7 +10,7 @@ vi.hoisted(() => {
 
 import { button, click, flush, mockCore, render, text } from '../../test/tauri'
 import type { RootInfo } from '../../types'
-import FoldersStep from './FoldersStep'
+import FolderList from './FolderList'
 
 const CARD_TITLE = '需要“所有文件访问”权限'
 
@@ -24,10 +24,10 @@ function addButton() {
   return el
 }
 
-describe('FoldersStep（Android）', () => {
+describe('FolderList（Android）', () => {
   it('未授权时显示授权卡片并禁用添加，授权后显示快速添加', async () => {
     const calls = mockCore({ storage_access: () => false, request_storage_access: () => true, list_roots: () => [] })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain(CARD_TITLE)
     expect(addButton().disabled).toBe(true)
@@ -47,7 +47,7 @@ describe('FoldersStep（Android）', () => {
       },
       list_roots: () => [],
     })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain(CARD_TITLE)
     expect(addButton().disabled).toBe(true)
@@ -56,7 +56,7 @@ describe('FoldersStep（Android）', () => {
   it('回到前台时重新读取权限', async () => {
     let granted = false
     mockCore({ storage_access: () => granted, list_roots: () => [] })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain(CARD_TITLE)
 
@@ -78,7 +78,7 @@ describe('FoldersStep（Android）', () => {
         return null
       },
     })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).not.toContain(CARD_TITLE)
     expect((button('DCIM') as HTMLButtonElement).disabled).toBe(true)

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
 import type { ConfigImport, ConfigPreview, ParamDef, ParamValue } from '../types'
 import { errorMessage } from '../lib/errors'
 import { importMessage } from '../lib/config'
@@ -17,12 +18,12 @@ export function useConfigImport(defs: ParamDef[] | null, onDone?: () => void) {
   const apply = () => {
     invoke<ConfigImport>('apply_config')
       .then((r) => {
-        showToast(r.warning ? `${importMessage(r)}\n${r.warning}` : importMessage(r), r.warning ? 'info' : 'success')
+        showToast(r.warning ? `${importMessage(r)}\n${errorMessage(r.warning, '')}` : importMessage(r), r.warning ? 'info' : 'success')
         onDone?.()
       })
       .catch((err) => {
-        console.warn('无法导入配置：', err)
-        showToast(errorMessage(err, '配置未能导入，请重试。'), 'error')
+        console.warn('Configuration import failed', err)
+        showToast(errorMessage(err, t('errors.importFailed')), 'error')
       })
       .finally(() => setBusy(false))
   }
@@ -43,8 +44,8 @@ export function useConfigImport(defs: ParamDef[] | null, onDone?: () => void) {
         apply()
       })
       .catch((err) => {
-        console.warn('无法读取配置：', err)
-        showToast(errorMessage(err, '无法读取配置文件，请重新选择。'), 'error')
+        console.warn('Could not read configuration', err)
+        showToast(errorMessage(err, t('errors.readConfig')), 'error')
         setBusy(false)
       })
   }

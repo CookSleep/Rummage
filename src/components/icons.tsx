@@ -1,11 +1,11 @@
 import type { SVGProps } from 'react'
 
-// 内联 SVG 图标，描边 2
+// 内联 SVG 图标，描边默认 2
 
-function Icon({ d, ...props }: SVGProps<SVGSVGElement> & { d: string }) {
+function Icon({ d, strokeWidth = 2, ...props }: SVGProps<SVGSVGElement> & { d: string }) {
   return (
     <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" {...props}>
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={d} />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={strokeWidth} d={d} />
     </svg>
   )
 }
@@ -68,6 +68,11 @@ export function CheckIcon(props: SVGProps<SVGSVGElement>) {
   return <Icon {...props} d="M5 13l4 4L19 7" />
 }
 
+/** 勾选框里的对勾 */
+export function CheckMarkIcon(props: SVGProps<SVGSVGElement>) {
+  return <Icon {...props} d="M4.5 12.5l3.5 3.5L19 6.5" />
+}
+
 export function PlusIcon(props: SVGProps<SVGSVGElement>) {
   return <Icon {...props} d="M12 4v16m8-8H4" />
 }
@@ -127,8 +132,11 @@ export function InfoIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 export function ResetIcon(props: SVGProps<SVGSVGElement>) {
-  return <Icon {...props} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+  return <Icon {...props} d="M20 4v5h-.582m-15.356 2A8.001 8.001 0 0119.418 9m0 0H15M4 20v-5h.581m0 0a8.003 8.003 0 0015.357-2m-15.357 2H9" />
 }
+
+/** 检查更新等刷新操作，图形同重置 */
+export const RefreshIcon = ResetIcon
 
 export function DatabaseIcon(props: SVGProps<SVGSVGElement>) {
   return <Icon {...props} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />

@@ -1,13 +1,16 @@
 import { useState } from 'react'
+import { t, useLanguage } from '../../i18n'
 import type { Appearance, CoreStatus } from '../../types'
 import { errorMessage } from '../../lib/errors'
 import { CLOSE_ACTION_KEY, isAndroid } from '../../lib/platform'
 import { readLocal, writeLocal } from '../../lib/storage'
+import { SECTION_TITLE } from '../../lib/uiClasses'
 import CoreStatusNotice from '../CoreStatusNotice'
+import LanguageSelect from '../LanguageSelect'
 import Select from '../Select'
 import { showToast } from '../Toast'
 import FontSettingField from './FontSettingField'
-import { ROW_DESC, ROW_LABEL, SECTION_NOTICE, SECTION_TITLE } from './styles'
+import SettingRow from '../setup/SettingRow'
 
 interface Props {
   appearance: Appearance
@@ -23,33 +26,40 @@ interface Props {
  * 关闭窗口的行为只关乎界面进程，存在本地（`CLOSE_ACTION_KEY`），由关闭处理读取（`installCloseWatch`）；Android 上没有这一项
  */
 export default function AppearanceTab({ appearance, onChange, offline, coreStatus }: Props) {
+  useLanguage()
   const [closeAction, setCloseAction] = useState(() => (readLocal(CLOSE_ACTION_KEY) === 'quit' ? 'quit' : 'tray'))
 
   const change = (next: Appearance) => {
     onChange(next).catch((err) => {
-      console.warn('无法保存外观设置：', err)
-      showToast(errorMessage(err, '外观设置未能保存，下次启动可能恢复原样。'), 'error')
+      console.warn('Could not save appearance', err)
+      showToast(errorMessage(err, t('appearance.saveFailed')), 'error')
     })
   }
 
   return (
     <div className="space-y-8">
       <section className="space-y-4">
-        <h4 className={SECTION_TITLE}>字体</h4>
-        {offline ? <CoreStatusNotice status={coreStatus} className={SECTION_NOTICE} /> : (
+        <h4 className={SECTION_TITLE}>{t('appearance.language')}</h4>
+        <SettingRow label={t('appearance.displayLanguage')} description={t('appearance.languageDescription')}>
+          <LanguageSelect value={appearance.language} onChange={(language) => change({ ...appearance, language })} />
+        </SettingRow>
+      </section>
+      <section className="space-y-4">
+        <h4 className={SECTION_TITLE}>{t('appearance.fonts')}</h4>
+        {offline ? <CoreStatusNotice status={coreStatus} className="py-6" /> : (
           <>
             <FontSettingField
               slot="ui"
-              label="界面字体"
-              description="内置字体为 HarmonyOS Sans SC；选择“系统字体”时使用系统默认的字体。"
+              label={t('appearance.ui')}
+              description={t('appearance.uiDescription')}
               mode={appearance.uiFont}
               name={appearance.uiFontName}
               onChange={(mode, name) => change({ ...appearance, uiFont: mode, uiFontName: name })}
             />
             <FontSettingField
               slot="mono"
-              label="等宽字体"
-              description="内置字体为 Maple Mono NF CN，用于详情栏中的文档预览与排除规则等。"
+              label={t('appearance.mono')}
+              description={t('appearance.monoDescription')}
               mode={appearance.monoFont}
               name={appearance.monoFontName}
               onChange={(mode, name) => change({ ...appearance, monoFont: mode, monoFontName: name })}
@@ -59,27 +69,23 @@ export default function AppearanceTab({ appearance, onChange, offline, coreStatu
       </section>
       {!isAndroid && (
         <section className="space-y-4">
-          <h4 className={SECTION_TITLE}>窗口</h4>
-          <div>
-            <div className="mb-1 flex items-center justify-between gap-3">
-              <span className={ROW_LABEL}>关闭窗口时</span>
-              <div className="min-w-0 max-w-[60%]">
-                <Select
-                  label="关闭窗口时"
-                  value={closeAction}
-                  options={[
-                    { label: '留在托盘', value: 'tray' },
-                    { label: '退出 Rummage', value: 'quit' },
-                  ]}
-                  onChange={(v) => {
-                    setCloseAction(v)
-                    writeLocal(CLOSE_ACTION_KEY, v)
-                  }}
-                />
-              </div>
+          <h4 className={SECTION_TITLE}>{t('appearance.window')}</h4>
+          <SettingRow label={t('appearance.onClose')} description={t('appearance.trayDescription')}>
+            <div className="w-max shrink-0 max-w-full">
+              <Select
+                label={t('appearance.onClose')}
+                value={closeAction}
+                options={[
+                  { label: t('appearance.tray'), value: 'tray' },
+                  { label: t('appearance.quit'), value: 'quit' },
+                ]}
+                onChange={(v) => {
+                  setCloseAction(v)
+                  writeLocal(CLOSE_ACTION_KEY, v)
+                }}
+              />
             </div>
-            <div className={ROW_DESC}>留在托盘时，后台服务继续建立索引；退出时，后台服务一并退出。</div>
-          </div>
+          </SettingRow>
         </section>
       )}
     </div>

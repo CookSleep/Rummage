@@ -1,4 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react'
+import { t, useLanguage } from '../i18n'
 import type { ImageQuery, SimilarQuery } from '../types'
 import { DROPDOWN_PANEL_CLASS, DROPDOWN_SCROLL_CLASS } from '../lib/dropdown'
 import { abbreviateName } from '../lib/format'
@@ -6,6 +7,7 @@ import { queryImageUrl } from '../lib/media'
 import { isAndroid } from '../lib/platform'
 import { ClockIcon, CloseIcon, ImageIcon, SearchIcon, SimilarIcon, SpinnerIcon } from './icons'
 import { HoverTip } from './Tip'
+import TooltipButton from './TooltipButton'
 
 interface Props {
   inputRef: RefObject<HTMLInputElement | null>
@@ -32,6 +34,7 @@ interface Props {
 const LIST_ID = 'search-history'
 
 export default function SearchBox({ inputRef, text, onText, note, onNote, image, similar, onPickImage, onClear, loading, history, onHistoryOpen, onPickHistory, onRemoveHistory }: Props) {
+  useLanguage()
   // 键盘选中的历史项，-1 为没有选中
   const [active, setActive] = useState(-1)
   const open = history.length > 0
@@ -92,10 +95,10 @@ export default function SearchBox({ inputRef, text, onText, note, onNote, image,
       )}
       {similar || image ? (
         // 以图搜图与普通图片找相似的时，标记后面可以接着输入文字描述，与图片合成一条查询
-        <div className="flex w-full items-center gap-2 rounded-xl border border-blue-400 bg-black/[0.04] py-2 pl-10 pr-20 text-sm transition duration-200 focus-within:ring-2 focus-within:ring-blue-500/30 dark:bg-white/[0.06]">
+        <div className="flex w-full items-center gap-2 rounded-xl border border-blue-400 bg-fill py-2 pl-10 pr-20 text-sm transition duration-200 focus-within:ring-2 focus-within:ring-blue-500/30">
           {similar ? <SimilarIcon kind={similar.kind} className="h-4 w-4 flex-shrink-0 text-blue-500" /> : <ImageIcon className="h-4 w-4 flex-shrink-0 text-blue-500" />}
-          <span className={`truncate text-gray-700 dark:text-gray-200 ${describable ? 'max-w-[50%] flex-shrink-0' : ''}`}>
-            {similar ? `相似：${similar.name}` : `以图搜图：${image?.name}`}
+          <span className={`truncate text-fg-body ${describable ? 'max-w-[50%] flex-shrink-0' : ''}`}>
+            {similar ? t('search.similar', { name: similar.name }) : t('search.byImage', { name: image?.name })}
             <HoverTip
               wrap
               longPress
@@ -131,9 +134,9 @@ export default function SearchBox({ inputRef, text, onText, note, onNote, image,
               spellCheck={false}
               maxLength={200}
               enterKeyHint="search"
-              placeholder="加一句描述（可选）"
-              aria-label="加一句描述"
-              className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-gray-400 dark:text-white"
+              placeholder={t('search.optional')}
+              aria-label={t('search.describe')}
+              className="min-w-0 flex-1 bg-transparent outline-none text-fg placeholder:text-fg-faint"
             />
           )}
         </div>
@@ -156,22 +159,21 @@ export default function SearchBox({ inputRef, text, onText, note, onNote, image,
           spellCheck={false}
           enterKeyHint="search"
           // 手机上不能拖入图片；长按菜单和输入法都不能粘贴图片，只有外接键盘可以，不作提示
-          placeholder={isAndroid ? '搜索文件' : '搜索文件，或拖入、粘贴图片以图搜图'}
-          aria-label="搜索文件"
-          className="w-full rounded-xl border border-transparent bg-black/[0.04] py-2.5 pl-10 pr-20 text-sm outline-none transition duration-200 placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 dark:bg-white/[0.06] dark:text-white"
+          placeholder={isAndroid ? t('search.title') : t('search.placeholder')}
+          aria-label={t('search.title')}
+          className="w-full rounded-xl border border-transparent bg-fill py-2.5 pl-10 pr-20 text-sm text-fg outline-none transition duration-200 placeholder:text-fg-faint focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30"
         />
       )}
       <div className="absolute right-2 flex items-center gap-0.5">
         {(text || image || similar) && (
-          <button type="button" onClick={onClear} aria-label={similar ? '取消找相似' : '清空搜索'} className="rounded-full p-1.5 text-gray-400 transition duration-200 hover:bg-black/5 hover:text-gray-600 dark:hover:bg-white/10 dark:hover:text-gray-200">
+          <button type="button" onClick={onClear} aria-label={similar ? t('search.cancelSimilar') : t('search.clear')} className="btn-icon rounded-full p-1.5">
             <CloseIcon className="h-4 w-4" />
-            <HoverTip label={similar ? '清除（Esc）' : '清空（Esc）'} />
+            <HoverTip label={similar ? t('search.clearEsc') : t('search.resetEsc')} />
           </button>
         )}
-        <button type="button" onClick={onPickImage} aria-label="以图搜图" className="rounded-full p-1.5 text-gray-400 transition duration-200 hover:bg-black/5 hover:text-gray-600 dark:hover:bg-white/10 dark:hover:text-gray-200">
+        <TooltipButton onClick={onPickImage} tooltip={t('search.image')} className="btn-icon rounded-full p-1.5">
           <ImageIcon className="h-4 w-4" />
-          <HoverTip label="以图搜图" />
-        </button>
+        </TooltipButton>
       </div>
       {open && (
         // 列表中按下鼠标不让输入框失焦，否则列表在点击生效前就收起了；高度放得下默认的 10 条
@@ -179,7 +181,7 @@ export default function SearchBox({ inputRef, text, onText, note, onNote, image,
           onMouseDown={(e) => e.preventDefault()}
           className={`absolute left-0 top-full z-50 mt-1.5 max-h-[22.5rem] w-full animate-dropdown-down ${DROPDOWN_PANEL_CLASS}`}
         >
-          <div id={LIST_ID} role="listbox" aria-label="最近的搜索" className={DROPDOWN_SCROLL_CLASS}>
+          <div id={LIST_ID} role="listbox" aria-label={t('search.recent')} className={DROPDOWN_SCROLL_CLASS}>
             {history.map((q, i) => (
               <div
                 key={q}
@@ -188,9 +190,9 @@ export default function SearchBox({ inputRef, text, onText, note, onNote, image,
                 aria-selected={i === active}
                 onClick={() => onPickHistory(q)}
                 onMouseMove={() => setActive(i)}
-                className={`group flex h-9 cursor-pointer items-center gap-2.5 px-3 text-sm text-gray-700 transition-colors dark:text-gray-300 ${i === active ? 'bg-black/[0.05] dark:bg-white/[0.08]' : ''}`}
+                className={`group flex h-9 cursor-pointer items-center gap-2.5 px-3 text-sm text-fg-body transition-colors ${i === active ? 'bg-fill-hover' : ''}`}
               >
-                <ClockIcon className="h-3.5 w-3.5 flex-shrink-0 text-gray-400 dark:text-gray-500" />
+                <ClockIcon className="h-3.5 w-3.5 flex-shrink-0 text-fg-faint" />
                 <span className="min-w-0 flex-1 truncate">{q}</span>
                 <button
                   type="button"
@@ -199,11 +201,11 @@ export default function SearchBox({ inputRef, text, onText, note, onNote, image,
                     e.stopPropagation()
                     onRemoveHistory(q)
                   }}
-                  aria-label={`删除“${q}”`}
-                  className={`rounded-full p-1 text-gray-400 transition hover:bg-black/5 hover:text-gray-600 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-gray-200 [@media(hover:none)]:opacity-100 ${i === active ? 'opacity-100' : 'opacity-0'}`}
+                  aria-label={t('search.delete', { query: q })}
+                  className={`btn-icon rounded-full p-1 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${i === active ? 'opacity-100' : 'opacity-0'}`}
                 >
                   <CloseIcon className="h-3.5 w-3.5" />
-                  <HoverTip label="从历史中删除（Delete / Backspace）" />
+                  <HoverTip label={t('search.remove')} />
                 </button>
               </div>
             ))}

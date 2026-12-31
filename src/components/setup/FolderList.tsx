@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../../i18n'
 import type { AddedRoot, RootInfo } from '../../types'
 import { errorMessage } from '../../lib/errors'
 import { isAndroid } from '../../lib/platform'
+import { CARD_ROW, CARD_ROW_HOVER, ROW_ACTIONS, ROW_ICON_TILE, ROW_LONG_TEXT } from '../../lib/uiClasses'
 import { useCoreEvent } from '../../hooks/useCoreEvent'
 import { useStorageAccess } from '../../hooks/useStorageAccess'
 import ConfirmDialog from '../ConfirmDialog'
@@ -10,8 +12,8 @@ import LoadError from '../LoadError'
 import PathText from '../PathText'
 import { CloseIcon, FilterIcon, FolderIcon, PlusIcon, WarningIcon } from '../icons'
 import { HoverTip } from '../Tip'
+import TruncatedText from '../TruncatedText'
 import { showToast } from '../Toast'
-import { CARD, CARD_ROW, CARD_ROW_HOVER, ICON_TILE, ROW_ACTIONS, ROW_ICON_BUTTON, ROW_ICON_TILE, ROW_LONG_TEXT, SMALL_BUTTON, SMALL_PRIMARY_BUTTON } from './styles'
 
 /** Android 上可一键添加的手机存储中的文件夹，与 src-tauri/src/setup.rs 的 `COMMON_ROOTS` 一致 */
 const COMMON_ROOTS = ['DCIM', 'Pictures', 'Download', 'Documents']
@@ -38,12 +40,13 @@ interface Props {
  * 本项目不面向全盘索引：添加处一直提示只添加需要的文件夹；添加的是整个磁盘或存储时弹窗建议移除。
  * 不能添加时弹窗说明原因，移除失败用胶囊通知
  */
-export default function FoldersStep({ onCount, section, editor }: Props) {
+export default function FolderList({ onCount, section, editor }: Props) {
+  useLanguage()
   const storage = useStorageAccess()
   const [roots, setRoots] = useState<RootInfo[] | null>(null)
   // 不能添加的原因
   const [addError, setAddError] = useState('')
-  const [loadError, setLoadError] = useState('')
+  const [loadError, setLoadError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   // 等待确认移除的文件夹
   const [removing, setRemoving] = useState<RootInfo | null>(null)
@@ -56,12 +59,12 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
     invoke<RootInfo[]>('list_roots')
       .then((list) => {
         setRoots(list)
-        setLoadError('')
+        setLoadError(null)
         onCount?.(list.length)
       })
       .catch((err) => {
-        console.warn('无法读取文件夹列表：', err)
-        setLoadError(errorMessage(err, '无法读取文件夹列表。'))
+        console.warn('Could not read folder list', err)
+        setLoadError(err ?? new Error(''))
       })
   }, [onCount])
 
@@ -77,7 +80,7 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
   // 可见后稍等再提示，取消选择时请求很快结束，不会闪出提示
   useEffect(() => {
     if (!busy) return
-    const hint = () => showToast('正在添加文件夹')
+    const hint = () => showToast(t('folders.adding'))
     let timer: ReturnType<typeof setTimeout> | undefined
     const onVisible = () => {
       if (document.visibilityState === 'visible') timer = setTimeout(hint, 300)
@@ -100,8 +103,8 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
         if (added.wholeDrive) setWholeDrive(added)
       })
       .catch((err) => {
-        console.warn('无法添加文件夹：', err)
-        setAddError(errorMessage(err, '无法添加这个文件夹。'))
+        console.warn('Could not add folder', err)
+        setAddError(errorMessage(err, t('folders.addFailed')))
       })
       .finally(() => setBusy(false))
   }
@@ -111,8 +114,8 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
     invoke('add_common_root', { name })
       .then(load)
       .catch((err) => {
-        console.warn('无法添加文件夹：', err)
-        setAddError(errorMessage(err, '无法添加这个文件夹。'))
+        console.warn('Could not add folder', err)
+        setAddError(errorMessage(err, t('folders.addFailed')))
       })
       .finally(() => setBusy(false))
   }
@@ -123,8 +126,8 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
     invoke('remove_root', { id })
       .then(load)
       .catch((err) => {
-        console.warn('无法移除文件夹：', err)
-        showToast(errorMessage(err, '无法移除这个文件夹。'), 'error')
+        console.warn('Could not remove folder', err)
+        showToast(errorMessage(err, t('folders.removeFailed')), 'error')
       })
   }
 
@@ -132,43 +135,42 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
     <div>
       {section ? (
         <>
-          <h4 className="text-sm font-bold text-gray-800 dark:text-gray-100">文件夹</h4>
-          <p className="mt-1 text-xs text-gray-500 dark:text-gray-500">Rummage 只读取这些文件夹中的文件，不会修改、移动或删除它们。</p>
+          <h4 className="text-sm font-bold text-fg">{t('common.folders')}</h4>
+          <p className="mt-1 text-xs text-fg-muted">{t('folders.readOnly')}</p>
         </>
       ) : (
         <>
-          <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">选择要搜索的文件夹</h2>
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Rummage 只读取这些文件夹中的文件，不会修改、移动或删除它们。</p>
+          <h2 className="text-base font-bold text-fg">{t('filter.select')}</h2>
+          <p className="mt-1 text-sm text-fg-muted">{t('folders.readOnly')}</p>
         </>
       )}
 
       {storage.granted === false && (
-        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-amber-500/[0.1] px-4 py-3 max-sm:flex-wrap dark:bg-amber-500/[0.14]">
-          <WarningIcon className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 max-sm:self-start max-sm:mt-0.5" />
+        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-tint-amber px-4 py-3 max-sm:flex-wrap">
+          <WarningIcon className="h-4 w-4 shrink-0 text-tone-amber max-sm:self-start max-sm:mt-0.5" />
           <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-1.75rem)]">
-            <span className="block text-sm font-medium text-amber-800 dark:text-amber-300">需要“所有文件访问”权限</span>
-            <span className="mt-0.5 block text-xs text-amber-700 dark:text-amber-400/90">用于读取要建立索引的文件。Rummage 只读取，不修改、不上传。</span>
+            <span className="block text-sm font-medium text-amber-800 dark:text-amber-300">{t('folders.permission')}</span>
+            <span className="mt-0.5 block text-xs text-amber-700 dark:text-amber-400/90">{t('folders.permissionHint')}</span>
           </span>
-          <button type="button" onClick={storage.request} className={`shrink-0 max-sm:ml-7 ${SMALL_PRIMARY_BUTTON}`}>
-            前往授权
+          <button type="button" onClick={storage.request} className="btn-primary btn-sm shrink-0 max-sm:ml-7 shadow-sm">
+            {t('folders.grant')}
           </button>
         </div>
       )}
 
-      <div className={`mt-4 ${CARD}`}>
+      <div className="card mt-4">
         {roots?.map((r) => (
           <div key={r.id}>
             <div className={CARD_ROW}>
-              <span className={`${ROW_ICON_TILE} ${ICON_TILE}`}>
+              <span className={`${ROW_ICON_TILE} icon-tile`}>
                 <FolderIcon className="h-4 w-4" />
               </span>
               <span className="min-w-0 flex-1">
-                <span data-selectable-text className={`block text-sm text-gray-800 dark:text-gray-100 ${ROW_LONG_TEXT}`}>
+                <TruncatedText text={r.path} selectable className={`block text-sm text-fg ${ROW_LONG_TEXT}`}>
                   <PathText path={r.path} />
-                  <HoverTip label={r.path} wrap />
-                </span>
-                <span className={`mt-0.5 block text-xs ${r.offline ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400'}`}>
-                  {r.missing ? '找不到文件夹' : r.offline ? '设备未连接' : r.scanning ? '正在统计文件' : `${r.files} 个文件`}
+                </TruncatedText>
+                <span className={`mt-0.5 block text-xs ${r.offline ? 'text-tone-amber' : 'text-fg-muted'}`}>
+                  {r.missing ? t('common.folderMissing') : r.offline ? t('common.offline') : r.scanning ? t('onboarding.counting') : t('folders.files', { count: r.files })}
                 </span>
               </span>
               {/* 只有移除按钮时留在行尾，手机宽度下也不另起一行 */}
@@ -178,7 +180,7 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
                     type="button"
                     onClick={() => setEditing(editing === r.id ? null : r.id)}
                     aria-expanded={editing === r.id}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition hover:bg-black/[0.05] hover:text-gray-600 dark:hover:bg-white/[0.08] dark:hover:text-gray-200 ${editing === r.id ? 'bg-black/[0.05] text-gray-600 dark:bg-white/[0.08] dark:text-gray-200' : 'text-gray-400 dark:text-gray-500'}`}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition hover:bg-fill-hover hover:text-fg-secondary ${editing === r.id ? 'bg-fill-hover text-fg-secondary' : 'text-fg-faint'}`}
                   >
                     <FilterIcon className="h-3.5 w-3.5" />
                     {editor.label(r)}
@@ -187,11 +189,11 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
                 <button
                   type="button"
                   onClick={() => setRemoving(r)}
-                  aria-label="移除文件夹"
-                  className={`shrink-0 ${ROW_ICON_BUTTON}`}
+                  aria-label={t('folders.remove')}
+                  className="btn-icon shrink-0 p-1.5"
                 >
                   <CloseIcon className="h-4 w-4" />
-                  <HoverTip label="移除（不会删除你的文件）" />
+                  <HoverTip label={t('folders.removeHint')} />
                 </button>
               </span>
             </div>
@@ -199,32 +201,32 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
           </div>
         ))}
         <button type="button" disabled={busy || !storage.granted} onClick={add} className={`${CARD_ROW} ${CARD_ROW_HOVER}`}>
-          <span className={ICON_TILE}>
+          <span className="icon-tile">
             <PlusIcon className="h-4 w-4" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-sm text-gray-700 dark:text-gray-200">添加文件夹</span>
-            <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{roots && !roots.length ? '还没有添加文件夹，' : ''}只添加需要搜索的文件夹，不建议添加{isAndroid ? '整个存储' : '整个磁盘'}</span>
+            <span className="block text-sm text-fg-body">{t('folders.add')}</span>
+            <span className="mt-0.5 block text-xs text-fg-muted">{roots && !roots.length ? t('folders.empty') : ''}{t('folders.choose', { scope: isAndroid ? t('folders.storage') : t('folders.drive') })}</span>
           </span>
         </button>
         {isAndroid && storage.granted && (
           <div className={`${CARD_ROW} flex-wrap`}>
-            <span className="text-xs text-gray-500 dark:text-gray-400">快速添加</span>
+            <span className="text-xs text-fg-muted">{t('folders.quick')}</span>
             {COMMON_ROOTS.map((name) => (
-              <button key={name} type="button" disabled={busy || addedCommon.has(name)} onClick={() => addCommon(name)} className={SMALL_BUTTON}>
+              <button key={name} type="button" disabled={busy || addedCommon.has(name)} onClick={() => addCommon(name)} className="btn-raised">
                 {name}
               </button>
             ))}
-            <span className="basis-full text-xs text-gray-400 dark:text-gray-500">系统的文件夹选择器可能不允许选择 Download 等文件夹，可以在这里直接添加</span>
+            <span className="basis-full text-xs text-fg-faint">{t('folders.picker')}</span>
           </div>
         )}
       </div>
-      {loadError && <LoadError message={loadError} onRetry={load} className="mt-2" />}
+      {loadError !== null && <LoadError message={errorMessage(loadError, t('folders.loadFailed'))} onRetry={load} className="mt-2" />}
       {addError && (
         <ConfirmDialog
-          title="无法添加文件夹"
+          title={t('folders.cannotAdd')}
           message={addError}
-          confirmText="知道了"
+          confirmText={t('common.gotIt')}
           hideCancel
           onConfirm={() => setAddError('')}
           onCancel={() => setAddError('')}
@@ -232,9 +234,9 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
       )}
       {removing && (
         <ConfirmDialog
-          title="移除文件夹"
-          message={`将不再索引「${removing.path}」，并删除它的索引数据。\n\n不会删除你的文件。`}
-          confirmText="移除"
+          title={t('folders.remove')}
+          message={t('folders.confirm', { path: removing.path })}
+          confirmText={t('agent.remove')}
           danger
           onConfirm={() => {
             remove(removing.id)
@@ -245,12 +247,12 @@ export default function FoldersStep({ onCount, section, editor }: Props) {
       )}
       {wholeDrive && (
         <ConfirmDialog
-          title="建议只添加需要的文件夹"
-          message={`「${wholeDrive.path}」是${isAndroid ? '整个存储' : '整个磁盘'}，其中的系统与程序文件大多只能按文件名搜索。Rummage 不是为全盘索引设计的，文件过多会拖慢建立索引和搜索。\n\n请尽量只添加需要搜索的文件夹。`}
-          confirmText="移除"
+          title={t('folders.selection')}
+          message={t('folders.whole', { path: wholeDrive.path, scope: isAndroid ? t('folders.storage') : t('folders.drive') })}
+          confirmText={t('agent.remove')}
           danger
           hideCancel
-          extra={{ label: '保留', onClick: () => setWholeDrive(null) }}
+          extra={{ label: t('folders.keep'), onClick: () => setWholeDrive(null) }}
           onConfirm={() => {
             remove(wholeDrive.id)
             setWholeDrive(null)

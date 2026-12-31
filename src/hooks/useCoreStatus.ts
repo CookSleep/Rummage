@@ -14,14 +14,15 @@ export function useCoreStatus() {
     // 事件先于命令结果到达时，以事件为准，命令结果已经过时
     let gotEvent = false
     const unlisten = listen<CoreStatus>('core-status', (e) => {
+      if (!active) return
       gotEvent = true
       setStatus(e.payload)
     })
-    invoke<CoreStatus>('core_status')
+    void unlisten.then(() => invoke<CoreStatus>('core_status'))
       .then((s) => {
         if (active && !gotEvent) setStatus(s)
       })
-      .catch((err) => console.warn('无法获取核心进程状态：', err))
+      .catch((err) => console.warn('Could not get service status', err))
     return () => {
       active = false
       void unlisten.then((fn) => fn())

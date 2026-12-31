@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
+import { t, useLanguage } from '../i18n'
 import type { SearchHit } from '../types'
 import { cardHeight, columnCount, GAP, layoutMasonry, visibleIndexes, type Masonry } from '../lib/masonry'
 import { canFindSimilar } from '../lib/format'
@@ -32,6 +33,7 @@ const BAND_HEIGHT = 40
  * 列数随容器宽度变化，卡片位置不依赖缩略图加载
  */
 export default function ResultGrid({ hits, selected, onSelect, onOpen, onSimilar, gridRef, onLayout, connected, band }: Props) {
+  useLanguage()
   const [width, setWidth] = useState(0)
   const [view, setView] = useState({ top: 0, bottom: window.innerHeight })
 
@@ -80,7 +82,7 @@ export default function ResultGrid({ hits, selected, onSelect, onOpen, onSimilar
   const visible = visibleIndexes(layout.boxes, view.top, view.bottom)
 
   return (
-    <div ref={gridRef} role="listbox" aria-label="搜索结果" tabIndex={-1} className="relative w-full outline-none" style={{ height: layout.height }}>
+    <div ref={gridRef} role="listbox" aria-label={t('search.results')} tabIndex={-1} className="relative w-full outline-none" style={{ height: layout.height }}>
       {band && layout.bandY !== null && (
         <div className="absolute inset-x-0 flex items-center" style={{ top: layout.bandY, height: BAND_HEIGHT }}>{band.node}</div>
       )}

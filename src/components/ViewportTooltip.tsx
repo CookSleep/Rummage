@@ -7,27 +7,36 @@ interface Props {
   visible: boolean
   children: ReactNode
   className?: string
+  /** 点到别处或打开弹窗而收起时调用，让触发方重置显示状态 */
+  onDismiss?: () => void
 }
 
 /**
- * 说明气泡：挂在父元素上，放在父元素上方（空间不够时放下方），不超出视口、不压到标题栏；
- * 父元素被弹窗挡住时不显示，点到别处或打开弹窗（`dismissAllTooltips`）时收起，直到下一次显示
+ * 说明气泡：挂在父元素上，放在父元素上方；上方放不下时放下方，两边都放不下时放在空间较大的一边，
+ * 不超出视口、不压到标题栏。父元素被弹窗挡住时不显示，点到别处或打开弹窗（`dismissAllTooltips`）时收起，直到下一次显示；
+ * 没有内容时不显示
  */
-export default function ViewportTooltip({ visible, children, className = '' }: Props) {
+export default function ViewportTooltip({ visible, children, className = '', onDismiss }: Props) {
   const anchorRef = useRef<HTMLSpanElement>(null)
   const tooltipRef = useRef<HTMLDivElement>(null)
+  const dismissRef = useRef(onDismiss)
+  dismissRef.current = onDismiss
   const [position, setPosition] = useState<{ left: number; top: number; arrowLeft: number; placement: 'top' | 'bottom' } | null>(null)
   const [suppressed, setSuppressed] = useState(false)
+  const hasContent = children !== null && children !== undefined && typeof children !== 'boolean' && (typeof children !== 'string' || children.trim() !== '')
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || !hasContent) {
       setSuppressed(false)
       return
     }
-    return onDismissTooltips(() => setSuppressed(true))
-  }, [visible])
+    return onDismissTooltips(() => {
+      setSuppressed(true)
+      dismissRef.current?.()
+    })
+  }, [visible, hasContent])
 
-  const shown = visible && !suppressed
+  const shown = visible && hasContent && !suppressed
 
   useEffect(() => {
     if (!shown) return
@@ -36,6 +45,7 @@ export default function ViewportTooltip({ visible, children, className = '' }: P
       if (!(target instanceof Node)) return
       if (anchorRef.current?.parentElement?.contains(target) || tooltipRef.current?.contains(target)) return
       setSuppressed(true)
+      dismissRef.current?.()
     }
     document.addEventListener('pointerdown', hideIfOutside, true)
     document.addEventListener('touchstart', hideIfOutside, true)
@@ -68,9 +78,13 @@ export default function ViewportTooltip({ visible, children, className = '' }: P
       const tip = el.getBoundingClientRect()
       const maxLeft = Math.max(margin, window.innerWidth - tip.width - margin)
       const left = Math.min(Math.max(x - tip.width / 2, margin), maxLeft)
-      const above = rect.top - tip.height - gap
-      const placement = above >= margin + TITLEBAR_HEIGHT ? 'top' : 'bottom'
-      setPosition({ left, top: placement === 'top' ? above : rect.bottom + gap, arrowLeft: x - left, placement })
+      const minTop = margin + TITLEBAR_HEIGHT
+      const above = rect.top - gap - minTop
+      const below = window.innerHeight - margin - rect.bottom - gap
+      const placement = tip.height <= above || (tip.height > below && above >= below) ? 'top' : 'bottom'
+      const raw = placement === 'top' ? rect.top - gap - tip.height : rect.bottom + gap
+      const top = Math.min(Math.max(raw, minTop), Math.max(minTop, window.innerHeight - margin - tip.height))
+      setPosition({ left, top, arrowLeft: x - left, placement })
     }
     update()
     window.addEventListener('resize', update)

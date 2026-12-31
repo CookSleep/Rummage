@@ -1,7 +1,6 @@
-import { useRef, useState } from 'react'
-import { useClickOutside } from '../hooks/useClickOutside'
-import { useMenuPlacement } from '../hooks/useMenuPlacement'
-import { DROPDOWN_PANEL_CLASS, DROPDOWN_SCROLL_CLASS } from '../lib/dropdown'
+import { t } from '../i18n'
+import { useSelectMenu } from '../hooks/useSelectMenu'
+import { DROPDOWN_OPTION_CLASS, DROPDOWN_PANEL_CLASS, DROPDOWN_SCROLL_CLASS } from '../lib/dropdown'
 import { CheckIcon, ChevronDownIcon } from './icons'
 import { SELECT_CLASS } from './Select'
 import { HoverTip } from './Tip'
@@ -36,26 +35,18 @@ interface Props<T> {
  */
 export function summary(labels: string[], checked: string[], allText: string, unit: string) {
   if (checked.length === labels.length) return allText
-  if (checked.length <= 2) return checked.join('、')
-  if (checked.length === labels.length - 1) return `不含${labels.find((l) => !checked.includes(l))}`
+  if (checked.length <= 2) return checked.join(t('common.separator'))
+  if (checked.length === labels.length - 1) return t('filter.except', { label: labels.find((l) => !checked.includes(l)) })
   return `${checked.length} ${unit}`
 }
 
 /**
  * 可多选的下拉菜单，外观同 `Select`：点选一项时切换勾选、菜单不收起，最后一个勾选的不能取消。
- * 键盘：Tab 聚焦，Enter 或空格展开；展开后上下键移动、Enter 或空格切换勾选，Esc 或 Tab 收起
+ * 开关与键盘操作见 `useSelectMenu`，展开后 Enter 或空格切换勾选
  */
 export default function MultiSelect<T extends string | number>({ values, onChange, options, label, allText, unit, tip, disabled }: Props<T>) {
-  const [open, setOpen] = useState(false)
-  // 键盘移动到的选项
-  const [active, setActive] = useState(-1)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLDivElement>(null)
-  const { maxHeight, placement } = useMenuPlacement(open, triggerRef)
   const checkedLabels = options.filter((o) => values.includes(o.value)).map((o) => o.label)
   const text = summary(options.map((o) => o.label), checkedLabels, allText, unit)
-
-  useClickOutside(containerRef, open, () => setOpen(false))
 
   // 按选项顺序给出结果，与勾选的先后无关
   const toggle = (value: T) => {
@@ -64,62 +55,32 @@ export default function MultiSelect<T extends string | number>({ values, onChang
     onChange(options.map((o) => o.value).filter((v) => (v === value ? !on : values.includes(v))))
   }
 
+  const menu = useSelectMenu({
+    count: options.length,
+    disabled,
+    startIndex: (byKey) => (byKey ? 0 : -1),
+    onEnter: (idx) => {
+      if (options[idx]) toggle(options[idx].value)
+      return false
+    },
+  })
+
   return (
-    <div ref={containerRef} className="relative w-full">
-      <div
-        ref={triggerRef}
-        role="button"
-        tabIndex={disabled ? -1 : 0}
+    <div ref={menu.containerRef} className="relative w-full">
+      <button
+        {...menu.triggerProps}
         aria-label={label}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-disabled={disabled || undefined}
-        onClick={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          if (disabled) return
-          if (!open) setActive(-1)
-          setOpen(!open)
-        }}
-        onKeyDown={(e) => {
-          // 处理过的按键不再交给外层（搜索页的全局快捷键）
-          const handled = () => {
-            e.preventDefault()
-            e.stopPropagation()
-          }
-          if (e.key === 'Enter' || e.key === ' ') {
-            handled()
-            if (!open) {
-              setActive(0)
-              setOpen(true)
-              return
-            }
-            if (options[active]) toggle(options[active].value)
-            return
-          }
-          if (!open) return
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            handled()
-            const step = e.key === 'ArrowDown' ? 1 : -1
-            setActive((a) => (a < 0 ? (step > 0 ? 0 : options.length - 1) : (a + step + options.length) % options.length))
-          } else if (e.key === 'Escape') {
-            handled()
-            setOpen(false)
-          } else if (e.key === 'Tab') {
-            setOpen(false)
-          }
-        }}
-        className={`flex w-full select-none items-center justify-between gap-1 ${SELECT_CLASS} ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+        className={`flex w-full select-none items-center justify-between gap-1 text-left ${SELECT_CLASS} ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
       >
         <span className="truncate">{text}</span>
-        <ChevronDownIcon className={`h-3.5 w-3.5 flex-shrink-0 text-gray-400 transition-transform duration-200 dark:text-gray-500 ${open ? 'rotate-180' : ''}`} />
-        {tip && <HoverTip label={tip} hide={open} longPress />}
-      </div>
+        <ChevronDownIcon className={`h-3.5 w-3.5 flex-shrink-0 text-fg-faint transition-transform duration-200 ${menu.open ? 'rotate-180' : ''}`} />
+        {tip && <HoverTip label={tip} hide={menu.open} longPress />}
+      </button>
 
-      {open && (
+      {menu.open && (
         <div
-          className={`absolute z-50 w-full ${DROPDOWN_PANEL_CLASS} ${placement === 'top' ? 'bottom-full mb-1.5 animate-dropdown-up' : 'top-full mt-1.5 animate-dropdown-down'}`}
-          style={{ maxHeight }}
+          className={`absolute z-50 w-full ${DROPDOWN_PANEL_CLASS} ${menu.placement === 'top' ? 'bottom-full mb-1.5 animate-dropdown-up' : 'top-full mt-1.5 animate-dropdown-down'}`}
+          style={{ maxHeight: menu.maxHeight }}
         >
           <div role="listbox" aria-multiselectable className={DROPDOWN_SCROLL_CLASS}>
             {options.map((o, i) => {
@@ -137,10 +98,8 @@ export default function MultiSelect<T extends string | number>({ values, onChang
                     e.preventDefault()
                     toggle(o.value)
                   }}
-                  onMouseMove={() => setActive(i)}
-                  // 选项多到出现滚动条时，键盘移到的选项保持可见
-                  ref={i === active ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
-                  className={`flex min-h-9 items-center justify-between gap-2 px-3 py-2 text-xs transition-colors ${locked ? 'cursor-not-allowed' : 'cursor-pointer'} ${checked ? 'font-medium text-blue-600 dark:text-blue-400' : 'text-gray-700 dark:text-gray-300'} ${i === active ? 'bg-gray-50 dark:bg-white/[0.06]' : ''}`}
+                  {...menu.optionProps(i)}
+                  className={`${DROPDOWN_OPTION_CLASS} ${locked ? 'cursor-not-allowed' : 'cursor-pointer'} ${checked ? 'font-medium text-tone-blue' : 'text-fg-body'} ${i === menu.active ? 'bg-fill' : ''}`}
                 >
                   <span className="min-w-0 truncate">{o.label}</span>
                   {checked && <CheckIcon className="h-3.5 w-3.5 flex-shrink-0" />}

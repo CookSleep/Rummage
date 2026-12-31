@@ -11,7 +11,7 @@ export default function Wordmark(props: SVGProps<SVGSVGElement>) {
       <path transform="translate(29 0)" d="M3.5 20V40.5A15.5 15.5 0 0 0 34.5 40.5M34.5 20V56" />
       <path transform="translate(75 0)" d="M3.5 56V20M3.5 33.5A13.5 13.5 0 0 1 30.5 33.5V56M30.5 33.5A13.5 13.5 0 0 1 57.5 33.5V56" />
       <path transform="translate(144 0)" d="M3.5 56V20M3.5 33.5A13.5 13.5 0 0 1 30.5 33.5V56M30.5 33.5A13.5 13.5 0 0 1 57.5 33.5V56" />
-      <g transform="translate(213 0)" className="text-blue-500 dark:text-blue-400">
+      <g transform="translate(213 0)" className="text-tone-blue">
         <circle cx={21.5} cy={38} r={18} />
         <path d="M39.5 20V56" />
         <path d="M12.1 34.6A10 10 0 0 1 18.1 28.6" strokeWidth={4} />

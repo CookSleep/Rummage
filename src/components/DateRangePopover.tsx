@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
+import { t, useLanguage } from '../i18n'
 import { useClickOutside } from '../hooks/useClickOutside'
 import { useEscape } from '../hooks/useEscape'
 import { isReversed } from '../lib/filter'
-import { SMALL_PLAIN_BUTTON, SMALL_PRIMARY_BUTTON } from './onboarding/styles'
 import ViewportTooltip from './ViewportTooltip'
 
 interface Props {
@@ -13,8 +13,8 @@ interface Props {
   onClose: () => void
 }
 
-const INPUT_CLASS =
-  'w-full rounded-lg border border-transparent bg-black/[0.04] px-2.5 py-1.5 text-xs text-gray-700 outline-none transition [color-scheme:light] focus-visible:ring-2 focus-visible:ring-blue-500/20 dark:bg-white/[0.06] dark:text-gray-200 dark:[color-scheme:dark]'
+// color-scheme 跟随深浅色，原生日历随之切换
+const INPUT_CLASS = 'w-full rounded-lg border border-transparent bg-fill px-2.5 py-1.5 text-xs text-fg-body outline-none transition [color-scheme:light_dark] focus-visible:ring-2 focus-visible:ring-blue-500/20'
 
 /**
  * 修改时间“自定义”的弹出层：选择起止日期，可只填一端；起点晚于终点时气泡提示，不能确定。
@@ -22,39 +22,40 @@ const INPUT_CLASS =
  * 按 `color-scheme` 跟随深浅色，不必自己画日历。点外面或 Esc 收起
  */
 export default function DateRangePopover({ from, to, onApply, onClose }: Props) {
+  useLanguage()
   const [start, setStart] = useState(from)
   const [end, setEnd] = useState(to)
   const ref = useRef<HTMLDivElement>(null)
   const reversed = isReversed(start, end)
 
-  useClickOutside(ref, true, onClose)
-
+  // 返回键由 useEscape 登记，这里不再登记一层
+  useClickOutside(ref, true, onClose, false)
   useEscape(onClose)
 
   return (
     <div
       ref={ref}
       role="dialog"
-      aria-label="自定义修改时间"
-      className="absolute right-0 top-full z-50 mt-1.5 w-56 animate-dropdown-down rounded-xl border border-transparent bg-white/95 p-3 shadow-[0_8px_30px_rgb(0,0,0,0.12)] ring-1 ring-black/5 backdrop-blur-xl dark:bg-gray-800/95 dark:shadow-[0_8px_30px_rgb(0,0,0,0.4)] dark:ring-white/[0.06]"
+      aria-label={t('filter.customTime')}
+      className="popover-panel absolute right-0 top-full z-50 mt-1.5 w-56 animate-dropdown-down rounded-xl p-3"
     >
-      <label className="block text-xs text-gray-500 dark:text-gray-400">
-        开始日期
+      <label className="block text-xs text-fg-muted">
+        {t('filter.start')}
         <input type="date" value={start} max={end || undefined} onChange={(e) => setStart(e.target.value)} className={`mt-1 ${INPUT_CLASS}`} />
       </label>
-      <label className="mt-2 block text-xs text-gray-500 dark:text-gray-400">
-        结束日期
+      <label className="mt-2 block text-xs text-fg-muted">
+        {t('filter.end')}
         <span className="relative mt-1 block">
           <input type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} className={INPUT_CLASS} />
-          <ViewportTooltip visible={reversed} className="whitespace-nowrap">结束日期不能早于开始日期</ViewportTooltip>
+          <ViewportTooltip visible={reversed} className="whitespace-nowrap">{t('filter.reversed')}</ViewportTooltip>
         </span>
       </label>
       <div className="mt-3 flex gap-2">
-        <button type="button" onClick={onClose} className={`flex-1 ${SMALL_PLAIN_BUTTON}`}>
-          取消
+        <button type="button" onClick={onClose} className="btn-secondary btn-sm flex-1">
+          {t('common.cancel')}
         </button>
-        <button type="button" disabled={reversed || (!start && !end)} onClick={() => onApply(start, end)} className={`flex-1 ${SMALL_PRIMARY_BUTTON}`}>
-          确定
+        <button type="button" disabled={reversed || (!start && !end)} onClick={() => onApply(start, end)} className="btn-primary btn-sm flex-1 shadow-sm">
+          {t('common.confirm')}
         </button>
       </div>
     </div>

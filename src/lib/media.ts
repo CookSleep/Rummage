@@ -1,4 +1,5 @@
 import type { SearchHit } from '../types'
+import { parseLocator } from './locator'
 import { hasThumb } from './masonry'
 
 // `media` 自定义协议的地址（src-tauri/src/search.rs）：只按索引中的文件或片段 ID 取缩略图、预览图和音视频。
@@ -45,50 +46,17 @@ export function canPlay(name: string) {
   return dot > 0 && PLAYABLE.has(name.slice(dot + 1).toLowerCase())
 }
 
-/** 文档的内嵌媒体，对应 Rust `rummage_extract::media::Embedded::locator` */
-export interface Embed {
-  kind: 'image' | 'audio' | 'video'
-  /** 在文档中的序号，从 1 起 */
-  n: number
-  /** PDF 的页码 */
-  page?: number
-  /** 演示文稿的幻灯片号 */
-  slide?: number
-  /** 表格的工作表名 */
-  sheet?: string
-  /** 图片的像素宽高 */
-  width?: number
-  height?: number
-}
-
-interface Locator {
-  start_ms?: number
-  end_ms?: number
-  page_start?: number
-  region?: { x: number; y: number; width: number; height: number }
-  embed?: Embed
-}
-
-function parse(locatorJson: string): Locator {
-  try {
-    const v = JSON.parse(locatorJson)
-    return v && typeof v === 'object' ? v : {}
-  } catch {
-    return {}
-  }
-}
-
 /** 最佳命中片段在原图中的区域（长图切片）；整图命中或不是图片时为空 */
 export function hitRegion(hit: SearchHit) {
   const seg = hit.segments[0]
   if (hit.kind !== 'image' || !seg) return null
-  const r = parse(seg.locatorJson).region
+  const r = parseLocator(seg.locatorJson).region
   return r && r.width > 0 && r.height > 0 ? { ...r, segmentId: seg.segmentId } : null
 }
 
 /** 片段是文档的内嵌媒体时给出它，否则为空 */
 export function embedOf(locatorJson: string) {
-  return parse(locatorJson).embed ?? null
+  return parseLocator(locatorJson).embed ?? null
 }
 
 /** 最佳命中是文档中内嵌的图片或视频时，卡片显示它的画面（`/crop` 从文档中取出）；宽高未知时为空 */
@@ -102,7 +70,7 @@ export function hitEmbed(hit: SearchHit) {
 
 /** 音频、视频某个命中时间段的起止毫秒 */
 export function timeRange(locatorJson: string) {
-  const loc = parse(locatorJson)
+  const loc = parseLocator(locatorJson)
   return loc.start_ms !== undefined && loc.end_ms !== undefined ? { start: loc.start_ms, end: loc.end_ms } : null
 }
 
@@ -130,7 +98,7 @@ export function hitPreviewUrl(hit: SearchHit) {
 export function hitPosition(hit: SearchHit) {
   const seg = hit.segments[0]
   if (!seg) return null
-  const loc = parse(seg.locatorJson)
+  const loc = parseLocator(seg.locatorJson)
   if ((hit.kind === 'audio' || hit.kind === 'video') && loc.start_ms !== undefined) return { ms: loc.start_ms }
   const page = loc.page_start ?? loc.embed?.page
   if (/\.pdf$/i.test(hit.name) && page) return { page }

@@ -1,11 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../../i18n'
 import type { ParamDef, ParamValue, ParamValues } from '../../types'
 import { errorMessage } from '../../lib/errors'
 import { saveParam } from '../../lib/params'
-import { SMALL_BUTTON } from '../onboarding/styles'
+import { ROW_DESC, SECTION_TITLE } from '../../lib/uiClasses'
 import { showToast } from '../Toast'
-import ParamField from './ParamField'
-import { ROW_DESC, ROW_LABEL, SECTION_TITLE } from './styles'
+import ParamField from '../setup/ParamField'
+import SettingRow from '../setup/SettingRow'
 
 /** 搜索历史的参数：参数表中小标题为空，不在参数页的列表中，只在本区显示 */
 const HISTORY_KEYS = ['save_history', 'history_limit']
@@ -18,35 +19,33 @@ interface Props {
 
 /** “搜索”页底部的搜索历史：保存开关、条数上限与清空 */
 export default function HistorySection({ defs, values, setParam }: Props) {
+  useLanguage()
 
   const clear = () => {
     invoke('clear_history')
-      .then(() => showToast('已清空搜索历史', 'success'))
+      .then(() => showToast(t('settings.cleared'), 'success'))
       .catch((err) => {
-        console.warn('无法清空搜索历史：', err)
-        showToast(errorMessage(err, '未能清空搜索历史，请重试。'), 'error')
+        console.warn('Could not clear search history', err)
+        showToast(errorMessage(err, t('settings.clearFailed')), 'error')
       })
   }
 
   return (
     <section className="space-y-4">
       <div>
-        <h4 className={SECTION_TITLE}>搜索历史</h4>
-        <p className={`mt-1 ${ROW_DESC}`}>只保存在本机。搜索框为空时，点击搜索框或按向下键即可看到最近的搜索。</p>
+        <h4 className={SECTION_TITLE}>{t('settings.history')}</h4>
+        <p className={`mt-1 ${ROW_DESC}`}>{t('settings.historyDescription')}</p>
       </div>
       {HISTORY_KEYS.map((key) => {
         const def = defs.find((d) => d.key === key)
         if (!def) return null
         return <ParamField key={key} def={def} value={values[key] ?? def.default} onChange={(v) => void saveParam(setParam, key, v)} />
       })}
-      <div>
-        <div className="mb-1 flex items-center justify-between gap-3">
-          <span className={ROW_LABEL}>清空搜索历史</span>
-          <button type="button" className={SMALL_BUTTON} onClick={clear}>
-            清空
-          </button>
-        </div>
-      </div>
+      <SettingRow label={t('settings.clearHistory')}>
+        <button type="button" className="btn-raised" onClick={clear}>
+          {t('data.clear')}
+        </button>
+      </SettingRow>
     </section>
   )
 }

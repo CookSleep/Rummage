@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../../i18n'
 import type { ProxySetting, SetupStatus } from '../../types'
+import { useModelTask } from '../../hooks/useSetup'
 import { errorMessage } from '../../lib/errors'
-import { DownloadIcon } from '../icons'
-import { showToast } from '../Toast'
+import { modelLabel, requiredModel, rowFile } from '../../lib/models'
 import { isAndroid } from '../../lib/platform'
-import { ImportRow, MODELS, ModelRow, modelInfos, modelLabel, PausedProgress, PauseResumeButton, ProxyStatus, requiredModel, rowFile, type SourceChoice, SourcePicker, TaskProgress, taskMessageClass, toSource } from './ModelDownload'
-import { BUTTON, CARD, PRIMARY_BUTTON } from './styles'
+import { showToast } from '../Toast'
+import { DownloadIcon } from '../icons'
+import { ImportRow, ModelRow, modelInfos, PausedProgress, PauseResumeButton, ProxyStatus, type SourceChoice, SourcePicker, TaskProgress, taskMessageClass, toSource } from '../setup/ModelDownload'
 
 /**
  * 第 3 步：下载模型。下载与导入在核心进程中进行，关闭窗口也会继续，进度经事件推来；
@@ -16,16 +18,17 @@ import { BUTTON, CARD, PRIMARY_BUTTON } from './styles'
  * Android 上只要一个模型（`requiredModel`）：芯片有 NPU 版时先下 NPU 模型，NPU 检测未通过后回到这一步下载通用模型；
  * 已装好的其他模型照常列出
  */
-export default function ModelStep({ status, mmproj, onProxy }: { status: SetupStatus; mmproj: boolean; onProxy: (p: ProxySetting) => void }) {
+export default function ModelStep({ status, mmproj, onProxy }: { status: Omit<SetupStatus, 'task'>; mmproj: boolean; onProxy: (p: ProxySetting) => void }) {
+  useLanguage()
   const [source, setSource] = useState<SourceChoice>({ type: 'official', url: '' })
   // `import_models` 还没返回
   const [picking, setPicking] = useState(false)
   // 进入这一步时已发起过校验；开发模式下 effect 会执行两次
   const autoVerified = useRef(false)
-  const task = status.task
+  const task = useModelTask()
   const running = task?.state === 'running'
   const required = requiredModel(status)
-  const rows = isAndroid ? modelInfos(status).filter((m) => m.label === required.label || rowFile(status, m).ready) : MODELS.filter((m) => !m.mmproj || mmproj)
+  const rows = modelInfos(status).filter((m) => isAndroid ? m.npu === required.npu || rowFile(status, m).ready : !m.mmproj || mmproj)
   const files = isAndroid ? [rowFile(status, required)] : mmproj ? [status.model, status.mmproj] : [status.model]
   // 都已安装且没有校验出问题，不需要下载或导入
   const ready = files.every((f) => f.ready && f.verified !== false)
@@ -42,8 +45,8 @@ export default function ModelStep({ status, mmproj, onProxy }: { status: SetupSt
     return invoke(cmd, args).then(
       () => true,
       (err) => {
-        console.warn(`${cmd} 失败：`, err)
-        showToast(errorMessage(err, '操作失败，请重试。'), 'error')
+        console.warn(`${cmd} failed`, err)
+        showToast(errorMessage(err, t('onboarding.failed')), 'error')
         return false
       },
     )
@@ -80,10 +83,10 @@ export default function ModelStep({ status, mmproj, onProxy }: { status: SetupSt
 
   return (
     <div>
-      <h2 className="text-base font-bold text-gray-800 dark:text-gray-100">下载模型</h2>
-      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">识别文件内容需要本地模型，下载一次即可，之后完全离线使用。</p>
+      <h2 className="text-base font-bold text-fg">{t('onboarding.download')}</h2>
+      <p className="mt-1 text-sm text-fg-muted">{t('onboarding.modelInfo')}</p>
 
-      <div className={`mt-4 ${CARD}`}>
+      <div className="card mt-4">
         {rows.map((m) => (
           <ModelRow key={m.label} info={m} file={rowFile(status, m)} running={running} />
         ))}
@@ -92,13 +95,13 @@ export default function ModelStep({ status, mmproj, onProxy }: { status: SetupSt
 
       {running && task && (
         <div className="mt-4 flex items-center gap-3">
-          <TaskProgress task={task} label={modelLabel(status)} className="min-w-0 flex-1" />
+          <TaskProgress label={modelLabel(status)} className="min-w-0 flex-1" />
           {task.kind === 'download' ? (
             <PauseResumeButton paused={false} onClick={() => call('cancel_model_task')} />
           ) : (
             task.kind !== 'delete' && (
-              <button type="button" className={`flex-shrink-0 ${BUTTON}`} onClick={() => call('cancel_model_task')}>
-                取消
+              <button type="button" className="btn-secondary flex-shrink-0" onClick={() => call('cancel_model_task')}>
+                {t('common.cancel')}
               </button>
             )
           )}
@@ -119,8 +122,8 @@ export default function ModelStep({ status, mmproj, onProxy }: { status: SetupSt
       )}
       {!running && !starting && !verifyDone && unverified && (
         <div className="mt-3">
-          <button type="button" className={BUTTON} onClick={verify}>
-            重新校验
+          <button type="button" className="btn-secondary" onClick={verify}>
+            {t('onboarding.verify')}
           </button>
         </div>
       )}
@@ -132,9 +135,9 @@ export default function ModelStep({ status, mmproj, onProxy }: { status: SetupSt
 
           {!paused && (
             <div className="flex justify-end pt-1">
-              <button type="button" className={`inline-flex items-center gap-1.5 ${PRIMARY_BUTTON}`} disabled={running || picking} onClick={download}>
+              <button type="button" className="btn-primary inline-flex items-center gap-1.5" disabled={running || picking} onClick={download}>
                 <DownloadIcon className="h-4 w-4" />
-                {files.some((f) => f.verified === false) ? '重新下载' : '开始下载'}
+                {files.some((f) => f.verified === false) ? t('onboarding.redownload') : t('onboarding.startDownload')}
               </button>
             </div>
           )}

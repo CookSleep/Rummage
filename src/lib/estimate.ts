@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { DeviceResult, Estimate, SelftestStatus } from '../types'
 import { formatSize } from './format'
 import { type Kinds, VIDEO_PRESETS } from './kinds'
@@ -183,27 +184,27 @@ export function diskShort(diskHigh: number, freeGb: number | null, minFreeGb: nu
 
 /** 时长的粗略写法 */
 function roughDuration(sec: number) {
-  if (sec < 60) return '1 分钟'
-  if (sec < 3600) return `${Math.round(sec / 60)} 分钟`
+  if (sec < 60) return t('format.minute')
+  if (sec < 3600) return t('format.minutes', { count: Math.round(sec / 60) })
   const h = sec / 3600
-  return `${h < 10 ? Number(h.toFixed(1)) : Math.round(h)} 小时`
+  return t('format.hours', { count: h < 10 ? Number(h.toFixed(1)) : Math.round(h) })
 }
 
 /** 时间范围，如“约 3–8 分钟”“不到 1 分钟” */
 export function formatTimeRange(r: Range) {
-  if (r.high < 60) return '不到 1 分钟'
+  if (r.high < 60) return t('format.short')
   const low = roughDuration(r.low)
   const high = roughDuration(r.high)
-  if (low === high) return `约 ${low}`
+  if (low === high) return t('format.about', { time: low })
   // 单位相同时只写一次
   const unit = (s: string) => s.replace(/^[\d.]+ /, '')
-  if (unit(low) === unit(high)) return `约 ${low.split(' ')[0]}–${high}`
-  return `约 ${low}到 ${high}`
+  if (unit(low) === unit(high)) return t('format.range', { low: low.split(' ')[0], high })
+  return t('format.between', { low, high })
 }
 
 /** 空间范围，如“约 12 MB–30 MB” */
 export function formatSizeRange(r: Range) {
   const low = formatSize(Math.round(r.low))
   const high = formatSize(Math.round(r.high))
-  return low === high ? `约 ${low}` : `约 ${low}–${high}`
+  return low === high ? t('format.about', { time: low }) : t('format.range', { low, high })
 }

@@ -3,7 +3,9 @@
 import { act } from 'react'
 import { describe, expect, it } from 'vitest'
 
-import { button, dialog, render, text } from '../test/tauri'
+import { button, dialog, mockCore, render, text } from '../test/tauri'
+import '../test/setup'
+import { setLanguageMode } from '../i18n'
 import ConfirmDialog from './ConfirmDialog'
 import Toaster, { showToast } from './Toast'
 
@@ -14,6 +16,18 @@ describe('Toaster', () => {
     render(<Toaster />)
     act(() => showToast('已导出诊断信息。', 'success'))
     expect(toasts()).toEqual(['已导出诊断信息'])
+  })
+
+  it('俄语长单句保留为胶囊通知，弹窗加粗俄语引号并转换路径的直引号', () => {
+    mockCore({})
+    setLanguageMode('ru')
+    render(<Toaster />)
+    const message = 'Параметры индексации для выбранных папок сохранены'
+    act(() => showToast(message + '.'))
+    expect(toasts()).toEqual([message])
+    act(() => showToast('Папка "D:\\Фото" недоступна. Откройте «Настройки → Папки».'))
+    expect([...dialog().querySelectorAll('strong')].map((el) => el.textContent)).toEqual(['«D:\\Фото»', '«Настройки → Папки»'])
+    expect(button('Понятно')).toBeTruthy()
   })
 
   it('多句的消息改用弹窗，保留句号，点“知道了”关闭', () => {

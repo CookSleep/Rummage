@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import { act } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Estimate, RootInfo } from '../../types'
 
 import { button, click, dialog, emitEvent, flush, mockCore, render, selftest, setupStatus, text, toast } from '../../test/tauri'
+import { seedSetup } from '../../test/setup'
 import Toaster from '../Toast'
 import EstimateStep from './EstimateStep'
-import FoldersStep from './FoldersStep'
+import FolderList from '../setup/FolderList'
 import Onboarding from './Onboarding'
 
 const ROOT: RootInfo = { id: 1, path: 'D:\\照片', offline: false, missing: false, files: 5, excludes: [], skipNomedia: true, scanning: false }
@@ -26,10 +27,10 @@ function failOnce(message: string, value: unknown) {
   }
 }
 
-describe('FoldersStep', () => {
+describe('FolderList', () => {
   it('读取文件夹列表失败时显示原因与“重试”，重试成功后显示文件夹并去掉错误条', async () => {
     const calls = mockCore({ list_roots: failOnce('无法读取文件夹列表：索引数据库不可用。', [ROOT]) })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain('无法读取文件夹列表：索引数据库不可用。')
     expect(text()).not.toContain('D:\\照片')
@@ -44,7 +45,7 @@ describe('FoldersStep', () => {
   it('后台服务还在统计的文件夹显示“正在统计文件”，统计完后显示文件数', async () => {
     let root = { ...ROOT, files: 0, scanning: true }
     mockCore({ list_roots: () => [root] })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain('正在统计文件')
     expect(text()).not.toContain('0 个文件')
@@ -62,7 +63,7 @@ describe('FoldersStep', () => {
         { ...ROOT, id: 2, path: 'D:\\旧资料', offline: true, missing: true },
       ],
     })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain('E:\\移动硬盘设备未连接')
     expect(text()).toContain('D:\\旧资料找不到文件夹')
@@ -80,7 +81,7 @@ describe('FoldersStep', () => {
         roots = roots.filter((r) => r.id !== 2)
       },
     })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     expect(text()).toContain('只添加需要搜索的文件夹，不建议添加整个磁盘')
     expect(text()).not.toContain('建议只添加需要的文件夹')
@@ -96,7 +97,7 @@ describe('FoldersStep', () => {
 
   it('添加普通文件夹时不弹窗', async () => {
     mockCore({ list_roots: () => [ROOT], add_root: () => ({ id: 1, path: 'D:\\照片', wholeDrive: false }) })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     await click(button(ADD))
     await flush()
@@ -110,7 +111,7 @@ describe('FoldersStep', () => {
         throw { code: 'bad_request', message: '该文件夹包含已添加的 "D:\\示例"，请先移除它。' }
       },
     })
-    render(<FoldersStep />)
+    render(<FolderList />)
     await flush()
     await click(button(ADD))
     expect(text(dialog())).toContain('无法添加文件夹')
@@ -162,10 +163,11 @@ describe('Onboarding', () => {
       list_roots: () => [ROOT],
       set_param: setParam,
     })
+    seedSetup(setupStatus({ onboarded: false, step: 1 }))
     render(
       <>
         <Toaster />
-        <Onboarding status={setupStatus({ onboarded: false, step: 1 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />
+        <Onboarding coreStatus="running" />
       </>,
     )
     await flush()
@@ -179,7 +181,7 @@ describe('Onboarding', () => {
   }
 
   it('选择视频识别方式时保存 video_preset，返回的提示用胶囊通知显示', async () => {
-    const calls = await atKinds(() => '设置已保存，但未能安排重建索引，请稍后再试。')
+    const calls = await atKinds(() => ({ message: '设置已保存，但未能安排重建索引，请稍后再试。' }))
     expect(preset('找物体').getAttribute('aria-checked')).toBe('true')
 
     await click(preset('找动作'))
@@ -228,7 +230,8 @@ describe('Onboarding', () => {
           })
           : null,
     })
-    render(<Onboarding status={setupStatus({ onboarded: false, step: 1 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />)
+    seedSetup(setupStatus({ onboarded: false, step: 1 }))
+    render(<Onboarding coreStatus="running" />)
     await flush()
     const card = (title: string) => [...document.querySelectorAll<HTMLElement>('button[aria-pressed]')].find((b) => b.textContent?.startsWith(title))!
     await click(card('音频'))
@@ -247,7 +250,8 @@ describe('Onboarding', () => {
         throw { code: 'db', message: '无法读取文件夹列表：索引数据库不可用。' }
       },
     })
-    render(<Onboarding status={setupStatus({ onboarded: false, step: 1 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />)
+    seedSetup(setupStatus({ onboarded: false, step: 1 }))
+    render(<Onboarding coreStatus="running" />)
     await flush()
     expect(text()).toContain('希望按内容查找哪些文件')
   })
@@ -257,7 +261,8 @@ describe('Onboarding', () => {
       get_params: failOnce('无法读取设置：索引数据库不可用。', { index_documents: true }),
       list_roots: () => [ROOT],
     })
-    render(<Onboarding status={setupStatus({ onboarded: false, step: 1 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />)
+    seedSetup(setupStatus({ onboarded: false, step: 1 }))
+    render(<Onboarding coreStatus="running" />)
     await flush()
     expect(text()).toContain('无法读取设置：索引数据库不可用。')
     expect(text()).not.toContain('希望按内容查找哪些文件')
@@ -282,10 +287,11 @@ describe('Onboarding 导入配置', () => {
         return { added: 1, missing: 0, inaccessible: 0, failed: 0, droppedParams: 0, warning: null }
       },
     })
+    seedSetup(setupStatus({ onboarded: false, step: 0 }))
     render(
       <>
         <Toaster />
-        <Onboarding status={setupStatus({ onboarded: false, step: 0 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />
+        <Onboarding coreStatus="running" />
       </>,
     )
     await flush()
@@ -312,10 +318,11 @@ describe('Onboarding 导入配置', () => {
         throw { code: 'bad_request', message: '这是在 Android 上导出的配置，只能导入 Android 版 Rummage。' }
       },
     })
+    seedSetup(setupStatus({ onboarded: false, step: 0 }))
     render(
       <>
         <Toaster />
-        <Onboarding status={setupStatus({ onboarded: false, step: 0 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />
+        <Onboarding coreStatus="running" />
       </>,
     )
     await flush()

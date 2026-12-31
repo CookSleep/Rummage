@@ -1,31 +1,31 @@
 import { useCallback, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../../i18n'
 import type { CoreStatus, ParamDef, StorageInfo } from '../../types'
 import { errorMessage } from '../../lib/errors'
 import { formatSize } from '../../lib/format'
 import { isAndroid } from '../../lib/platform'
+import { CARD_ROW, ROW_ACTIONS, ROW_ICON_TILE, ROW_LONG_TEXT, SECTION_TITLE } from '../../lib/uiClasses'
 import ChangeDataDirButton from '../ChangeDataDirButton'
 import ConfirmDialog from '../ConfirmDialog'
 import CoreStatusNotice from '../CoreStatusNotice'
 import { FolderIcon, TrashIcon } from '../icons'
 import LoadError from '../LoadError'
-import { HoverTip } from '../Tip'
-import { CARD, CARD_ROW, ICON_TILE, ROW_ACTIONS, ROW_ICON_TILE, ROW_LONG_TEXT, SMALL_BUTTON, SMALL_DANGER_BUTTON } from '../onboarding/styles'
+import TruncatedText from '../TruncatedText'
 import PathText from '../PathText'
 import { showToast } from '../Toast'
 import ConfigSection from './ConfigSection'
-import { SECTION_NOTICE, SECTION_TITLE } from './styles'
 
 /** 占用的各部分，固定顺序；颜色在浅色与深色模式下都取柔和的中间色 */
 const PARTS: { key: keyof Omit<StorageInfo, 'dataDir'>; label: string; color: string }[] = [
-  { key: 'models', label: '模型', color: 'bg-blue-400 dark:bg-blue-400/80' },
-  { key: 'db', label: '索引数据库', color: 'bg-violet-400 dark:bg-violet-400/80' },
-  { key: 'thumbs', label: '缩略图', color: 'bg-teal-400 dark:bg-teal-400/80' },
-  { key: 'logs', label: '日志', color: 'bg-amber-400 dark:bg-amber-400/80' },
-  { key: 'other', label: '其他', color: 'bg-gray-300 dark:bg-gray-500' },
+  { key: 'models', label: 'data.models', color: 'bg-blue-400 dark:bg-blue-400/80' },
+  { key: 'db', label: 'data.database', color: 'bg-violet-400 dark:bg-violet-400/80' },
+  { key: 'thumbs', label: 'data.thumbnails', color: 'bg-teal-400 dark:bg-teal-400/80' },
+  { key: 'logs', label: 'data.logs', color: 'bg-amber-400 dark:bg-amber-400/80' },
+  { key: 'other', label: 'data.other', color: 'bg-gray-300 dark:bg-gray-500' },
 ]
 
-const PLACEHOLDER = 'animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]'
+const PLACEHOLDER = 'animate-pulse rounded bg-fill-hover'
 
 /**
  * “数据”页：数据目录（打开、更改位置）、各部分的空间占用、配置的导出与导入（`ConfigSection`）与清空索引。
@@ -34,6 +34,7 @@ const PLACEHOLDER = 'animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]'
  * Android 上数据目录是应用私有目录，其他应用打不开，也不能更改，不显示这两个按钮
  */
 export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[]; offline: boolean; coreStatus: CoreStatus }) {
+  useLanguage()
   const [info, setInfo] = useState<StorageInfo | null>(null)
   const [loadError, setLoadError] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
@@ -46,8 +47,8 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
         setLoadError('')
       })
       .catch((err) => {
-        console.warn('无法统计数据目录占用：', err)
-        setLoadError(errorMessage(err, '无法统计占用空间。'))
+        console.warn('Could not measure disk usage', err)
+        setLoadError(errorMessage(err, t('data.usageFailed')))
       })
   }, [])
 
@@ -55,8 +56,8 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
 
   const open = () => {
     invoke('open_data_dir').catch((err) => {
-      console.warn('打开数据目录失败：', err)
-      showToast(errorMessage(err, '无法打开数据目录。'), 'error')
+      console.warn('Could not open data folder', err)
+      showToast(errorMessage(err, t('data.openFailed')), 'error')
     })
   }
 
@@ -65,12 +66,12 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
     setClearing(true)
     invoke('clear_index')
       .then(() => {
-        showToast('已清空索引，正在按现有文件夹重新建立', 'success')
+        showToast(t('data.cleared'), 'success')
         load()
       })
       .catch((err) => {
-        console.warn('清空索引失败：', err)
-        showToast(errorMessage(err, '清空索引失败，请重试。'), 'error')
+        console.warn('Could not clear index', err)
+        showToast(errorMessage(err, t('data.clearFailed')), 'error')
       })
       .finally(() => setClearing(false))
   }
@@ -80,18 +81,17 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
   return (
     <div className="space-y-8">
       <section className="space-y-3">
-        <h4 className={SECTION_TITLE}>数据目录</h4>
-        <div className={CARD}>
+        <h4 className={SECTION_TITLE}>{t('data.folder')}</h4>
+        <div className="card">
           <div className={CARD_ROW}>
-            <span className={`${ROW_ICON_TILE} ${ICON_TILE}`}>
+            <span className={`${ROW_ICON_TILE} icon-tile`}>
               <FolderIcon className="h-4 w-4" />
             </span>
             <span className="min-w-0 flex-1">
               {info ? (
-                <span data-selectable-text className={`block text-sm text-gray-800 dark:text-gray-100 ${ROW_LONG_TEXT}`}>
+                <TruncatedText text={info.dataDir} selectable className={`block text-sm text-fg ${ROW_LONG_TEXT}`}>
                   <PathText path={info.dataDir} />
-                  <HoverTip label={info.dataDir} wrap />
-                </span>
+                </TruncatedText>
               ) : (
                 // 外层与文字行高相同，加载前后高度不变
                 <span className="flex h-5 items-center">
@@ -99,7 +99,7 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
                 </span>
               )}
               {info ? (
-                <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">共 {formatSize(total)}</span>
+                <span className="mt-0.5 block text-xs text-fg-muted">{t('failures.total')} {formatSize(total)}</span>
               ) : (
                 <span className="mt-0.5 flex h-4 items-center">
                   <span className={`h-3 w-16 ${PLACEHOLDER}`} />
@@ -108,10 +108,10 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
             </span>
             {!isAndroid && (
               <span className={`gap-1.5 ${ROW_ACTIONS}`}>
-                <button type="button" className={SMALL_BUTTON} disabled={!info} onClick={open}>
-                  打开
+                <button type="button" className="btn-raised" disabled={!info} onClick={open}>
+                  {t('common.open')}
                 </button>
-                <ChangeDataDirButton label="更改位置" className={SMALL_BUTTON} disabled={!info} />
+                <ChangeDataDirButton label={t('data.change')} className="btn-raised" disabled={!info} />
               </span>
             )}
           </div>
@@ -120,10 +120,10 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
       </section>
 
       <section className="space-y-3">
-        <h4 className={SECTION_TITLE}>空间占用</h4>
-        <div className={CARD}>
+        <h4 className={SECTION_TITLE}>{t('data.usage')}</h4>
+        <div className="card">
           <div className="px-4 py-3.5">
-            <div className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
+            <div className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-fill-hover">
               {info &&
                 total > 0 &&
                 PARTS.filter((p) => info[p.key] > 0).map((p) => (
@@ -134,9 +134,9 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
           {PARTS.map((p) => (
             <div key={p.key} className="flex items-center gap-2.5 px-4 py-2.5">
               <span className={`h-2 w-2 flex-shrink-0 rounded-full ${p.color}`} />
-              <span className="flex-1 text-sm text-gray-600 dark:text-gray-300">{p.label}</span>
+              <span className="flex-1 text-sm text-fg-secondary">{t(p.label)}</span>
               {info ? (
-                <span className="text-xs tabular-nums text-gray-500 dark:text-gray-400">{formatSize(info[p.key])}</span>
+                <span className="text-xs tabular-nums text-fg-muted">{formatSize(info[p.key])}</span>
               ) : (
                 <span className={`h-3 w-12 ${PLACEHOLDER}`} />
               )}
@@ -148,20 +148,20 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
       <ConfigSection defs={defs} offline={offline} coreStatus={coreStatus} />
 
       <section className="space-y-3">
-        <h4 className={SECTION_TITLE}>索引</h4>
-        {offline ? <CoreStatusNotice status={coreStatus} className={SECTION_NOTICE} /> : (
-          <div className={CARD}>
+        <h4 className={SECTION_TITLE}>{t('results.index')}</h4>
+        {offline ? <CoreStatusNotice status={coreStatus} className="py-6" /> : (
+          <div className="card">
             <div className={CARD_ROW}>
-              <span className={`${ROW_ICON_TILE} ${ICON_TILE}`}>
+              <span className={`${ROW_ICON_TILE} icon-tile`}>
                 <TrashIcon className="h-4 w-4" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm text-gray-800 dark:text-gray-100">清空索引</span>
-                <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">删除全部索引后按现有文件夹重新建立，不会删除你的文件。</span>
+                <span className="block text-sm text-fg">{t('data.clearIndex')}</span>
+                <span className="mt-0.5 block text-xs text-fg-muted">{t('data.clearHint')}</span>
               </span>
               <span className={ROW_ACTIONS}>
-                <button type="button" className={SMALL_DANGER_BUTTON} disabled={clearing} onClick={() => setConfirmClear(true)}>
-                  {clearing ? '正在清空' : '清空'}
+                <button type="button" className="btn-raised-danger" disabled={clearing} onClick={() => setConfirmClear(true)}>
+                  {clearing ? t('data.clearingNow') : t('data.clear')}
                 </button>
               </span>
             </div>
@@ -171,9 +171,9 @@ export default function DataTab({ defs, offline, coreStatus }: { defs: ParamDef[
 
       {confirmClear && (
         <ConfirmDialog
-          title="清空索引"
-          message={'将删除全部索引数据，并按现有文件夹重新建立。\n\n不会删除你的文件，文件夹列表与设置会保留。'}
-          confirmText="清空"
+          title={t('data.clearIndex')}
+          message={t('data.clearMessage')}
+          confirmText={t('data.clear')}
           danger
           onConfirm={clearIndex}
           onCancel={() => setConfirmClear(false)}

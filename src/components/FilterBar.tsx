@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../i18n'
 import type { FolderFilter, RootInfo } from '../types'
 import { customLabel, folderScope, KIND_OPTIONS, TIME_OPTIONS, type Filters, type TimeRange } from '../lib/filter'
 import { errorMessage } from '../lib/errors'
@@ -22,8 +23,8 @@ interface Props {
   connected: boolean
 }
 
-/** 下拉框的宽度一致 */
-const SELECT_WIDTH = 'w-32'
+/** 下拉框按内容定宽，限制在这个范围内：选项短时宽度一致，较长的界面文字也能放下 */
+const SELECT_WIDTH = 'w-max min-w-32 max-w-[min(16rem,100%)]'
 
 /**
  * 搜索框下方的筛选条：类型多选菜单（至少留一项），文件夹、修改时间下拉框。
@@ -31,6 +32,7 @@ const SELECT_WIDTH = 'w-32'
  * 文件夹的勾选保存在后台服务中，筛选条只按保存的结果算出生效范围
  */
 export default function FilterBar({ filters, onChange, refresh, connected }: Props) {
+  useLanguage()
   const [roots, setRoots] = useState<RootInfo[]>([])
   // 读取过文件夹列表；读到之前不禁用文件夹筛选
   const [loaded, setLoaded] = useState(false)
@@ -45,10 +47,10 @@ export default function FilterBar({ filters, onChange, refresh, connected }: Pro
         setRoots(list)
         setLoaded(true)
       })
-      .catch((err) => console.warn('无法读取文件夹列表：', err))
+      .catch((err) => console.warn('Could not read folder list', err))
     invoke<FolderFilter>('get_folder_filter')
       .then((f) => setFolder({ custom: f.custom, entries: f.entries }))
-      .catch((err) => console.warn('无法读取文件夹筛选：', err))
+      .catch((err) => console.warn('Could not read folder filter', err))
   }
 
   useEffect(() => {
@@ -74,34 +76,34 @@ export default function FilterBar({ filters, onChange, refresh, connected }: Pro
     if (!root) return []
     return [folderName(e.rel || root.path)]
   })
-  const summary = names.length <= 2 ? names.join('、') : `${names.length} 个文件夹`
+  const summary = names.length <= 2 ? names.join(t('common.separator')) : t('filter.folderCount', { count: names.length })
 
   const save = (next: FolderFilter) =>
     invoke('set_folder_filter', { custom: next.custom, entries: next.entries })
       .then(() => setFolder(next))
       .catch((err) => {
-        console.warn('无法保存文件夹筛选：', err)
-        showToast(errorMessage(err, '无法保存文件夹筛选，请稍后再试'), 'error')
+        console.warn('Could not save folder filter', err)
+        showToast(errorMessage(err, t('filter.saveFailed')), 'error')
       })
 
   const empty = loaded && !roots.length
 
   return (
-    <div role="group" aria-label="筛选" className="mt-2.5 flex flex-wrap items-center justify-center gap-2 px-1">
+    <div role="group" aria-label={t('filter.title')} className="mt-2.5 flex flex-wrap items-center justify-center gap-2 px-1">
       <div className={SELECT_WIDTH}>
         <MultiSelect
-          label="类型"
+          label={t('common.type')}
           values={filters.kinds}
           onChange={(kinds) => onChange({ ...filters, kinds })}
           options={KIND_OPTIONS.map((o) => ({ label: o.label, value: o.kind }))}
-          allText="全部类型"
-          unit="种类型"
-          tip="只勾选要找的文件类型，匹配更准"
+          allText={t('filter.allTypes')}
+          unit={t('filter.types')}
+          tip={t('filter.typesHint')}
         />
       </div>
       <div className={SELECT_WIDTH}>
         <Select<'all' | 'custom'>
-          label="文件夹"
+          label={t('common.folders')}
           value={custom ? 'custom' : 'all'}
           onChange={(v) => {
             if (v === 'all') {
@@ -113,11 +115,11 @@ export default function FilterBar({ filters, onChange, refresh, connected }: Pro
             else save({ custom: true, entries: folder.entries })
           }}
           options={[
-            { label: '全部文件夹', value: 'all' },
-            { label: '自定义', value: 'custom', display: summary || '自定义', action: { label: '选择文件夹', icon: <FilterIcon className="h-3.5 w-3.5" />, onClick: () => setPicking(true) } },
+            { label: t('filter.allFolders'), value: 'all' },
+            { label: t('common.custom'), value: 'custom', display: summary || t('common.custom'), action: { label: t('common.selectFolders'), icon: <FilterIcon className="h-3.5 w-3.5" />, onClick: () => setPicking(true) } },
           ]}
           disabled={empty}
-          tip={empty ? '还没有添加文件夹' : undefined}
+          tip={empty ? t('filter.empty') : undefined}
         />
         {picking && (
           <FolderFilterDialog
@@ -132,15 +134,15 @@ export default function FilterBar({ filters, onChange, refresh, connected }: Pro
         )}
       </div>
       {/* 自定义范围比其他选项长，按内容定宽 */}
-      <div className="relative min-w-32">
+      <div className="relative w-max min-w-32 max-w-full">
         <Select<TimeRange>
-          label="修改时间"
+          label={t('common.modified')}
           value={filters.time}
           // 选项右侧的按钮键盘够不到：已选自定义时再选一次也打开弹出层
           onChange={(time) => (time === 'custom' && (!range || filters.time === 'custom') ? setEditing(true) : onChange({ ...filters, time }))}
           options={TIME_OPTIONS.map((o) =>
             o.value === 'custom'
-              ? { label: o.label, value: o.value, display: range || o.label, action: { label: '选择起止日期', icon: <FilterIcon className="h-3.5 w-3.5" />, onClick: () => setEditing(true) } }
+              ? { label: o.label, value: o.value, display: range || o.label, action: { label: t('filter.dates'), icon: <FilterIcon className="h-3.5 w-3.5" />, onClick: () => setEditing(true) } }
               : { label: o.label, value: o.value },
           )}
         />

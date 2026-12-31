@@ -10,11 +10,12 @@ vi.hoisted(() => {
 })
 
 import { button, click, flush, mockCore, render, setupStatus } from '../test/tauri'
+import { seedSetup } from '../test/setup'
 import { handleBack } from '../lib/back'
 import Onboarding from './onboarding/Onboarding'
 import SearchPage from './SearchPage'
 
-const APPEARANCE = { uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
+const APPEARANCE = { language: 'zh-CN', uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
 
 const HIT: SearchHit = {
   fileId: 1,
@@ -79,7 +80,7 @@ async function searchPage() {
     get_notices: () => [],
     storage_info: () => ({ dataDir: '/data/user/0/com.cooksleep.rummage/files', db: 1, thumbs: 1, models: 1, logs: 1, other: 1 }),
   })
-  render(<SearchPage coreStatus="running" setup={setupStatus()} setupError="" onSetup={vi.fn()} onSetupRetry={vi.fn()} appearance={APPEARANCE} onAppearance={vi.fn()} />)
+  render(<SearchPage coreStatus="running" appearance={APPEARANCE} onAppearance={vi.fn()} />)
   await flush()
   const el = input()!
   await act(async () => {
@@ -134,7 +135,8 @@ describe('Android 返回键', () => {
       get_params: () => ({ index_documents: true, index_images: false, index_audio: false, index_video: false }),
       list_roots: () => [{ id: 1, path: '/storage/emulated/0/DCIM', offline: false, missing: false, files: 5, excludes: [], skipNomedia: true, scanning: false }],
     })
-    render(<Onboarding status={setupStatus({ onboarded: false, step: 1 })} coreStatus="running" onStatus={vi.fn()} onDone={vi.fn()} />)
+    seedSetup(setupStatus({ onboarded: false, step: 1 }))
+    render(<Onboarding coreStatus="running" />)
     await flush()
     expect(document.body.textContent).toContain('希望按内容查找哪些文件')
 

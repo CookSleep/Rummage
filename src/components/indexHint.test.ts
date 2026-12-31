@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resetLanguageForTests, setLanguageMode } from '../i18n'
 import type { IndexStatus } from '../types'
 import { indexHint } from './IndexHint'
 
@@ -31,6 +32,15 @@ describe('indexHint', () => {
     expect(indexHint(manual(now.getTime() - 1000), now)).toBe('索引已暂停：已处理 66 / 70，即将恢复，完成前，尚未处理的文件只能按文件名搜索')
     expect(indexHint({ ...manual(null), pending: 0, round: null }, now)).toBe('索引已暂停')
     expect(indexHint({ ...manual(new Date(2026, 9, 13, 16, 5).getTime()), pending: 0, round: null }, now)).toBe('索引已暂停，到 16:05 恢复')
+  })
+
+  it('俄语按本地短时间格式显示恢复时刻', ({ onTestFinished }) => {
+    onTestFinished(resetLanguageForTests)
+    setLanguageMode('ru')
+    const now = new Date(2026, 9, 13, 7)
+    const until = new Date(2026, 9, 13, 8, 5).getTime()
+    const time = new Intl.DateTimeFormat('ru', { timeStyle: 'short' }).format(until)
+    expect(indexHint({ ...base, paused: { type: 'manual', until } }, now)).toContain(`продолжится в ${time}`)
   })
 
   it('新文件处理完后显示按新设置重建的进度', () => {

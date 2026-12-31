@@ -34,6 +34,6 @@ export function handleBack() {
 export async function installBackButton() {
   await onBackButtonPress(() => {
     if (handleBack()) return
-    invoke('move_task_to_back').catch((err) => console.warn('无法把应用退到后台：', err))
+    invoke('move_task_to_back').catch((err) => console.warn('Could not minimize app', err))
   })
 }

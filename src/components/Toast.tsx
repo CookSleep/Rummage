@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { trimPeriod } from '../lib/format'
+import { getLanguage, t, useLanguage } from '../i18n'
+import { hasMultipleSentences, trimPeriod } from '../lib/format'
 import ConfirmDialog from './ConfirmDialog'
+import { CheckIcon, CloseIcon, InfoIcon } from './icons'
 
 type ToastType = 'success' | 'error' | 'info'
 
@@ -10,23 +12,16 @@ interface ToastItem {
   type: ToastType
 }
 
-const ICON_PATH = {
-  success: 'M5 13l4 4L19 7',
-  error: 'M6 18L18 6M6 6l12 12',
-  info: 'M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
-}
+const ICON = { success: CheckIcon, error: CloseIcon, info: InfoIcon }
 
 const ICON_TILE = {
-  success: 'bg-green-100 text-green-600 dark:bg-green-900/50 dark:text-green-400',
-  error: 'bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-400',
-  info: 'bg-blue-100 text-blue-600 dark:bg-blue-900/50 dark:text-blue-400',
+  success: 'bg-tint-green text-tone-green',
+  error: 'bg-tint-red text-tone-red',
+  info: 'bg-tint-blue text-tone-blue',
 }
 
 /** 过长的消息改用弹窗时的标题 */
-const DIALOG_TITLE = { success: '已完成', error: '操作失败', info: '提示' }
-
-/** 超过这个字数，胶囊通知 3 秒内读不完，手机宽度下也要折成两行以上 */
-const LONG_TOAST_CHARS = 40
+const DIALOG_TITLE = { success: 'dialogs.done', error: 'dialogs.error', info: 'dialogs.info' }
 
 let nextId = 0
 let listener: ((t: ToastItem) => void) | null = null
@@ -44,6 +39,7 @@ export function showToast(message: string, type: ToastType = 'info') {
  * 层级高于设置等弹窗。每条通知有自己的 id，连续两条相同的文字也各自计时。过长的消息显示为弹窗，依次显示，与胶囊通知互不替换
  */
 export default function Toaster() {
+  useLanguage()
   const [toast, setToast] = useState<ToastItem | null>(null)
   // 过长的消息排队，关闭一个再显示下一个
   const [dialogs, setDialogs] = useState<ToastItem[]>([])
@@ -53,7 +49,7 @@ export default function Toaster() {
     listener = (t) => {
       const msg = trimPeriod(t.message)
       // 句末的标点不算，只看句中是否还有句号或换行
-      if (/[。！？\n]/.test(msg.slice(0, -1)) || msg.length > LONG_TOAST_CHARS) setDialogs((d) => [...d, t])
+      if (hasMultipleSentences(msg) || msg.length > (getLanguage() === 'zh-CN' ? 40 : 110)) setDialogs((d) => [...d, t])
       else setToast(t)
     }
     return () => {
@@ -67,15 +63,14 @@ export default function Toaster() {
     return () => clearTimeout(timer)
   }, [toast])
 
+  const Icon = toast ? ICON[toast.type] : null
   return (
     <>
-      {toast && (
+      {toast && Icon && (
         <div key={toast.id} role="status" className="toast-enter pointer-events-none fixed bottom-[calc(6rem+var(--safe-bottom))] left-1/2 z-[120]">
-          <div className="flex w-max max-w-[calc(100vw-32px)] items-center gap-2.5 rounded-full border border-gray-200/60 bg-white/95 px-5 py-3.5 text-sm font-medium text-gray-700 shadow-[0_8px_30px_rgb(0,0,0,0.12)] ring-1 ring-black/5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-gray-900/95 dark:text-gray-300 dark:shadow-[0_8px_30px_rgb(0,0,0,0.3)] dark:ring-white/10 sm:max-w-[min(44rem,80vw)]">
+          <div className="flex w-max max-w-[calc(100vw-32px)] items-center gap-2.5 rounded-full border border-gray-200/60 bg-white/95 px-5 py-3.5 text-sm font-medium text-fg-body shadow-float ring-1 ring-edge backdrop-blur-xl dark:border-white/[0.08] dark:bg-gray-900/95 sm:max-w-[min(44rem,80vw)]">
             <span className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full ${ICON_TILE[toast.type]}`}>
-              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d={ICON_PATH[toast.type]} />
-              </svg>
+              <Icon strokeWidth={2.5} className="h-3.5 w-3.5" />
             </span>
             <span className="whitespace-pre-line text-center leading-5">{trimPeriod(toast.message)}</span>
           </div>
@@ -84,10 +79,10 @@ export default function Toaster() {
       {dialogs[0] && (
         <ConfirmDialog
           key={dialogs[0].id}
-          title={DIALOG_TITLE[dialogs[0].type]}
+          title={t(DIALOG_TITLE[dialogs[0].type])}
           // 多行的消息每行一段
           message={dialogs[0].message.replace(/\n+/g, '\n\n')}
-          confirmText="知道了"
+          confirmText={t('common.gotIt')}
           hideCancel
           onConfirm={close}
           onCancel={close}

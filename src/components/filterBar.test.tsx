@@ -39,8 +39,8 @@ async function choose(label: string) {
   await click(el)
 }
 
-/** 触发器上显示的文字（只取选中的一项） */
-const shown = () => button('文件夹').querySelector('[aria-hidden="false"]')?.textContent
+/** 触发器上显示的文字：撑宽用的其余选项由伪元素给出，不进入 textContent */
+const shown = () => button('文件夹').textContent
 
 const count = (calls: { cmd: string }[], cmd: string) => calls.filter((c) => c.cmd === cmd).length
 

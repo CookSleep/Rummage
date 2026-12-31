@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t, useLanguage } from '../i18n'
 import type { SearchHit, SegmentPreview } from '../types'
 import { formatClock, highlight, locatorText } from '../lib/format'
 import { canPlay, cropUrl, embedOf, frameUrl, hitFrameMs, hitRegion, imageUrl, playUrl, thumbUrl, timeRange } from '../lib/media'
@@ -22,7 +23,7 @@ function useSettled() {
 }
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="rounded-xl bg-black/[0.03] px-3 py-6 text-center text-xs text-gray-400 dark:bg-white/[0.04]">{children}</p>
+  return <p className="rounded-xl bg-fill-subtle px-3 py-6 text-center text-xs text-gray-400">{children}</p>
 }
 
 function Marked({ text, query }: { text: string; query: string }) {
@@ -41,9 +42,9 @@ function EmbedSegment({ hit, segmentId, locatorJson }: { hit: SearchHit; segment
   const embed = embedOf(locatorJson)
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-xs text-blue-500/80 dark:text-blue-400/80">{locatorText(locatorJson)}</p>
+      <p className="text-xs text-tone-blue/80">{locatorText(locatorJson)}</p>
       {embed?.kind !== 'audio' && (failed ? (
-        <Note>无法显示这个画面，可以用系统程序打开文档</Note>
+        <Note>{t('preview.frame')}</Note>
       ) : (
         <img src={cropUrl(hit, segmentId)} alt={hit.name} onError={() => setFailed(true)} className="mx-auto max-h-[45vh] rounded-xl object-contain" />
       ))}
@@ -68,7 +69,7 @@ function Segment({ segmentId, query }: { segmentId: number; query: string }) {
         setState(s ? 'loaded' : 'missing')
       })
       .catch((err) => {
-        console.warn('无法读取片段正文：', err)
+        console.warn('Could not read segment text', err)
         if (active) setState('failed')
       })
     return () => {
@@ -81,18 +82,18 @@ function Segment({ segmentId, query }: { segmentId: number; query: string }) {
   }, [seg])
 
   const loc = seg ? locatorText(seg.locatorJson) : ''
-  const context = 'text-gray-400 dark:text-gray-500'
+  const context = 'text-fg-faint'
   return (
     <div className="flex flex-col gap-1">
-      {loc && <p className="text-xs text-blue-500/80 dark:text-blue-400/80">{loc}</p>}
+      {loc && <p className="text-xs text-tone-blue/80">{loc}</p>}
       {/* 外层圆角只负责裁切，滚动条才不会伸出圆角 */}
-      <div className="overflow-hidden rounded-xl bg-black/[0.03] dark:bg-white/[0.04]">
+      <div className="overflow-hidden rounded-xl bg-fill-subtle">
         <pre
           ref={boxRef}
           data-selectable-text
-          className="relative max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl p-3 font-mono text-xs leading-relaxed text-gray-700 [scrollbar-gutter:stable] dark:text-gray-200"
+          className="relative max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl p-3 font-mono text-xs leading-relaxed text-fg-body [scrollbar-gutter:stable]"
         >
-          {state === 'failed' ? '内容读取失败' : state === 'missing' ? '这段内容已不在索引中' : !seg ? '加载中' : (
+          {state === 'failed' ? t('preview.readFailed') : state === 'missing' ? t('preview.gone') : !seg ? t('common.loading') : (
             <>
               {seg.before && <span className={context}><Marked text={seg.before} query={query} />{'\n\n'}</span>}
               <span ref={hitRef}><Marked text={seg.text ?? ''} query={query} /></span>
@@ -133,7 +134,7 @@ function ImagePreview({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
     return () => ro.disconnect()
   }, [])
 
-  if (thumbFailed && original === 'failed') return <Note>无法显示这张图片，可以用系统程序打开</Note>
+  if (thumbFailed && original === 'failed') return <Note>{t('preview.image')}</Note>
   const w = hit.width ?? 0
   const h = hit.height ?? 0
   const scale = w && h && boxWidth ? Math.min(1, boxWidth / w, (window.innerHeight * 0.45) / h) : 0
@@ -193,7 +194,7 @@ function LongImagePreview({ hit, region, onOpen }: { hit: SearchHit; region: Non
   }
 
   if (originalFailed) {
-    if (cropFailed) return <Note>无法显示这张图片，可以用系统程序打开</Note>
+    if (cropFailed) return <Note>{t('preview.image')}</Note>
     return (
       <div className="flex h-[var(--long-image-max)] flex-shrink-0 items-center justify-center">
         <img src={cropUrl(hit, region.segmentId)} alt={hit.name} onClick={onOpen} onError={() => setCropFailed(true)} className="max-h-full max-w-full cursor-pointer rounded-xl object-contain" />
@@ -203,7 +204,7 @@ function LongImagePreview({ hit, region, onOpen }: { hit: SearchHit; region: Non
   const pct = (v: number, total: number) => `${(v / total) * 100}%`
   return (
     // 外层圆角只负责裁切，滚动条才不会伸出圆角
-    <div className="h-[var(--long-image-max)] flex-shrink-0 overflow-hidden rounded-xl bg-black/[0.03] dark:bg-white/[0.04]">
+    <div className="h-[var(--long-image-max)] flex-shrink-0 overflow-hidden rounded-xl bg-fill-subtle">
       <div ref={boxRef} className="h-full overflow-auto rounded-xl [scrollbar-gutter:stable]">
         <div className={`relative ${wide ? 'w-max' : ''} ${size ? '' : 'invisible'}`}>
           <img
@@ -272,17 +273,17 @@ function MediaPreview({ hit }: { hit: SearchHit }) {
       {!video && playing && <audio {...media} className="w-full" />}
       {ranges.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <p className="text-xs text-gray-500 dark:text-gray-400">命中的时间段</p>
+          <p className="text-xs text-fg-muted">{t('preview.range')}</p>
           <ul className="flex flex-wrap gap-2">
             {ranges.map((r) => {
               const text = `${formatClock(r.start)}–${formatClock(r.end)}`
-              const cls = 'rounded-lg bg-black/[0.04] px-2.5 py-1 text-xs tabular-nums text-blue-600 dark:bg-white/[0.06] dark:text-blue-400'
+              const cls = 'rounded-lg bg-fill px-2.5 py-1 text-xs tabular-nums text-tone-blue'
               return (
                 <li key={r.id}>
                   {playing ? (
-                    <button type="button" onClick={() => seek(r.start)} className={`${cls} transition duration-200 hover:bg-black/[0.08] dark:hover:bg-white/[0.1]`}>
+                    <button type="button" onClick={() => seek(r.start)} className={`${cls} transition duration-200 hover:bg-fill-hover`}>
                       {text}
-                      <HoverTip label="从这里播放" />
+                      <HoverTip label={t('preview.play')} />
                     </button>
                   ) : (
                     <span className={`inline-block ${cls}`}>{text}</span>
@@ -299,17 +300,18 @@ function MediaPreview({ hit }: { hit: SearchHit }) {
 
 /** 详情栏顶部的预览；`query` 为文字查询，文档预览中高亮其中的词；点击图片时调用 `onOpen` 打开文件 */
 export default function Preview({ hit, query, onOpen }: { hit: SearchHit; query: string; onOpen: () => void }) {
+  useLanguage()
   // 占位文件与离线设备上的文件不预览
-  if (hit.missing) return <Note>找不到文件所在的文件夹，无法预览</Note>
-  if (hit.offline) return <Note>文件所在的设备未连接，无法预览</Note>
-  if (hit.cloud) return <Note>文件仅在云端，打开时由系统下载，这里不预览</Note>
+  if (hit.missing) return <Note>{t('preview.missing')}</Note>
+  if (hit.offline) return <Note>{t('preview.offline')}</Note>
+  if (hit.cloud) return <Note>{t('preview.cloud')}</Note>
   if (hit.kind === 'image') {
     const region = hitRegion(hit)
     return region ? <LongImagePreview hit={hit} region={region} onOpen={onOpen} /> : <ImagePreview hit={hit} onOpen={onOpen} />
   }
   if (hit.kind === 'audio' || hit.kind === 'video') return <MediaPreview hit={hit} />
   const ids = previewSegments(hit)
-  if (!ids.length) return <Note>这个结果来自文件名匹配，没有可预览的内容</Note>
+  if (!ids.length) return <Note>{t('preview.nameOnly')}</Note>
   // 内嵌媒体的片段没有正文，直接显示它的画面
   const embedded = new Map(hit.segments.filter((s) => embedOf(s.locatorJson)).map((s) => [s.segmentId, s.locatorJson]))
   return (

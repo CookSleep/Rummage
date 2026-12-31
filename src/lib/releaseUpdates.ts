@@ -1,3 +1,5 @@
+import { t, type Language } from '../i18n'
+
 // 版本信息：解析、合并与缓存 GitHub Releases API 的版本列表
 
 /**
@@ -72,6 +74,18 @@ export function stripReleaseHeading(body: string, version: string) {
   return lines.slice(idx + 1).join('\n').replace(/^(\s*\n)+/, '')
 }
 
+/** 同一版本的两段发布说明以分隔线隔开。历史单语正文中的分隔线原样保留。 */
+export function extractReleaseNotes(body: string, version: string, language: Language) {
+  const parts = body.split(/^\s*---\s*$/m)
+  if (parts.length === 2) {
+    const notes = parts.map((part) => stripReleaseHeading(part.trim(), version))
+    if (notes.every((note, i) => note !== parts[i].trim()) || (/\p{Script=Han}/u.test(notes[0]) && !/\p{Script=Han}/u.test(notes[1]) && notes[1])) {
+      return notes[language === 'zh-CN' ? 0 : 1].trim()
+    }
+  }
+  return stripReleaseHeading(body, version)
+}
+
 export interface ReleaseLine {
   type: 'heading' | 'item' | 'text'
   text: string
@@ -96,7 +110,7 @@ export function parseReleaseBody(body: string): ReleaseLine[] {
 
 /** 解析 Releases API 的一页；rawCount 用于判断是否还有下一页（草稿和预发布会被过滤掉） */
 export function parseReleasePage(data: unknown) {
-  if (!Array.isArray(data)) throw new Error('版本信息的格式不正确。')
+  if (!Array.isArray(data)) throw new Error(t('errors.invalidRelease'))
   return {
     rawCount: data.length,
     releases: data.map(normalizeRelease).filter((item): item is ReleaseInfo => item !== null),

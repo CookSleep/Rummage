@@ -10,9 +10,10 @@ vi.hoisted(() => {
 })
 
 import { button, click, device, flush, mockCore, render, selftest, setupStatus, text } from '../../test/tauri'
+import { seedSetup } from '../../test/setup'
 import SettingsModal from './SettingsModal'
 
-const APPEARANCE = { uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
+const APPEARANCE = { language: 'zh-CN', uiFont: 'builtin', uiFontName: '', monoFont: 'builtin', monoFontName: '' } as const
 
 function def(key: string, label: string, platform = ''): ParamDef {
   return { key, group: 'Resource', section: '自动暂停', kind: 'Bool', default: true, affectsIndex: false, indexKinds: [], label, help: '', basis: '', platform }
@@ -30,7 +31,7 @@ const DEFS = [
 
 async function open(params: Record<string, unknown> = {}, roots: RootInfo[] = [], at: Pick<ComponentProps<typeof SettingsModal>, 'initialTab' | 'initialParam'> = {}) {
   const calls = mockCore({
-    param_defs: () => DEFS,
+    param_defs: () => DEFS.filter((d) => d.platform !== 'windows'),
     get_params: () => params,
     get_notices: () => [],
     list_roots: () => roots,
@@ -40,14 +41,11 @@ async function open(params: Record<string, unknown> = {}, roots: RootInfo[] = []
     storage_info: () => ({ dataDir: '/data/user/0/com.cooksleep.rummage/files', db: 1, thumbs: 1, models: 1, logs: 1, other: 1 }),
   })
   const gpu = device({ id: 'gpu', gpu: true, name: 'Adreno', status: 'passed' })
+  seedSetup(setupStatus({ selftest: selftest({ devices: [device(), gpu], selected: 0, blocked: [{ id: 'gpu-x', name: '旧显卡', pciId: null, reason: null }] }) }))
   render(
     <SettingsModal
       onClose={vi.fn()}
       coreStatus="running"
-      setup={setupStatus({ selftest: selftest({ devices: [device(), gpu], selected: 0, blocked: [{ id: 'gpu-x', name: '旧显卡', pciId: null, reason: null }] }) })}
-      setupError=""
-      onSetup={vi.fn()}
-      onSetupRetry={vi.fn()}
       appearance={APPEARANCE}
       onAppearance={vi.fn()}
       {...at}

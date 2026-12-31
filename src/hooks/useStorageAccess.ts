@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
 import { errorMessage } from '../lib/errors'
 import { isAndroid } from '../lib/platform'
 import { showToast } from '../components/Toast'
@@ -16,7 +17,7 @@ export function useStorageAccess() {
       .then(setGranted)
       .catch((err) => {
         // 按未授权处理，显示授权卡片，“前往授权”兼作重试
-        console.warn('无法读取存储权限：', err)
+        console.warn('Could not check storage access', err)
         setGranted(false)
       })
   }, [])
@@ -35,8 +36,8 @@ export function useStorageAccess() {
     invoke<boolean>('request_storage_access')
       .then(setGranted)
       .catch((err) => {
-        console.warn('无法打开授权页面：', err)
-        showToast(errorMessage(err, '无法打开授权页面'), 'error')
+        console.warn('Could not open permissions', err)
+        showToast(errorMessage(err, t('agent.permissions')), 'error')
       })
   }
 

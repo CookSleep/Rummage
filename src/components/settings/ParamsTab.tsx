@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import { t, useLanguage } from '../../i18n'
 import type { ParamDef, ParamGroup, ParamValue, ParamValues } from '../../types'
-import { useIndexStatus } from '../../hooks/useIndexStatus'
+import { useIndexStore } from '../../hooks/useIndexStatus'
 import { useParamChanges } from '../../hooks/useParamChanges'
 import { rebuildConfirmText } from '../../lib/params'
 import { isAndroid } from '../../lib/platform'
 import { rebuildNotice } from '../../lib/rebuild'
+import { HEADER_BUTTON, ROW_DESC, SECTION_TITLE } from '../../lib/uiClasses'
 import ConfirmDialog from '../ConfirmDialog'
 import { ResetIcon } from '../icons'
-import BackgroundRunRow from './BackgroundRunRow'
+import BackgroundRunRow from '../setup/BackgroundRunRow'
 import DiagnosticsSection from './DiagnosticsSection'
 import HistorySection from './HistorySection'
-import ParamField from './ParamField'
-import { HEADER_BUTTON, NOTICE_BOX, ROW_DESC, SECTION_TITLE } from './styles'
+import ParamField from '../setup/ParamField'
 
 /** 视频识别方式为“自定义”（0）时才生效、才显示的几项 */
 const VIDEO_CUSTOM_KEYS = ['video_window_s', 'video_overlap_s', 'video_frames', 'video_audio']
@@ -21,13 +22,6 @@ const SLOW_LEVEL_KEY = 'thermal_slow_headroom'
 const LOW_BATTERY_KEY = 'low_battery_percent'
 /** 自检门槛改了以后要重新检测设备才生效，不自动检测 */
 const SELFTEST_KEY = 'selftest_min_cosine'
-
-const GROUP_DESC: Record<ParamGroup, string> = {
-  Search: '修改后立即生效。',
-  Index: '修改后重建受影响的索引，重建期间旧索引仍可搜索。',
-  Resource: `控制建立索引时占用的${isAndroid ? '手机' : '电脑'}资源，不影响已建立的索引。`,
-  Advanced: '一般不需要修改。',
-}
 
 interface Props {
   group: ParamGroup
@@ -48,6 +42,7 @@ interface Props {
  * Android 的“资源”页顶部是“后台运行”（电池优化白名单）
  */
 export default function ParamsTab({ group, defs, values, setParam, onDevice, focus }: Props) {
+  useLanguage()
   const [recheck, setRecheck] = useState(false)
   const focusRef = useRef<HTMLDivElement>(null)
   // 参数定义与值都到了才有这一行，只在打开时滚动一次
@@ -59,22 +54,27 @@ export default function ParamsTab({ group, defs, values, setParam, onDevice, foc
   })
   const { epoch, pending, request, confirm, cancel } = useParamChanges(values, setParam, (key) => key === SELFTEST_KEY && setRecheck(true))
   // 本页有影响索引的参数时，在顶部说明按新设置重建的情况
-  const indexStatus = useIndexStatus(true)
-  const rebuild = defs.some((d) => d.group === group && d.affectsIndex) ? indexStatus?.rebuild : null
+  const affectsIndex = defs.some((d) => d.group === group && d.affectsIndex)
+  const rebuild = useIndexStore((s) => affectsIndex && s.status?.rebuild ? rebuildNotice(s.status.rebuild) : null)
   const custom = values.video_preset === 0
   const slow = values.slow_when_hot !== false
   const lowBattery = values.pause_on_low_battery !== false
-  // 只在某个平台显示的参数（`platform`）在其他平台上不显示
-  const all = defs.filter((d) => d.group === group && d.section && (!d.platform || d.platform === (isAndroid ? 'android' : 'windows')))
+  const all = defs.filter((d) => d.group === group && d.section)
   const list = all.filter((d) => (custom || !VIDEO_CUSTOM_KEYS.includes(d.key)) && (slow || d.key !== SLOW_LEVEL_KEY) && (lowBattery || d.key !== LOW_BATTERY_KEY))
   // 参数表保证同一小标题的参数相邻
-  const sections: { title: string; defs: ParamDef[] }[] = []
+  const sections: { id: string; title: string; defs: ParamDef[] }[] = []
   for (const d of list) {
     const last = sections[sections.length - 1]
-    if (last?.title === d.section) last.defs.push(d)
-    else sections.push({ title: d.section, defs: [d] })
+    const id = d.sectionId ?? d.section
+    if (last?.id === id) last.defs.push(d)
+    else sections.push({ id, title: d.section, defs: [d] })
   }
-  const desc = GROUP_DESC[group]
+  const desc = {
+    Search: t('settings.searchHint'),
+    Index: t('settings.indexHint'),
+    Resource: t('settings.resources', { device: isAndroid ? t('settings.phone') : t('settings.computer') }),
+    Advanced: t('settings.advancedHint'),
+  }[group]
 
   // 暂时隐藏的参数也一起恢复
   const changed = all.filter((d) => values[d.key] !== d.default)
@@ -91,25 +91,25 @@ export default function ParamsTab({ group, defs, values, setParam, onDevice, foc
             className={`ml-auto ${HEADER_BUTTON}`}
           >
             <ResetIcon className="h-3.5 w-3.5" />
-            全部恢复默认
+            {t('settings.resetAll')}
           </button>
         </div>
-        {rebuild && <div className={NOTICE_BOX}>{rebuildNotice(rebuild)}</div>}
+        {rebuild && <div className="notice-box">{rebuild}</div>}
       </div>
 
       {group === 'Resource' && isAndroid && <BackgroundRunRow />}
 
       {sections.map((sec) => (
-        <section key={sec.title} className="space-y-4">
+        <section key={sec.id} className="space-y-4">
           <h4 className={SECTION_TITLE}>{sec.title}</h4>
           {sec.defs.map((d) => (
             <div key={`${d.key}-${epoch}`} ref={d.key === focus ? focusRef : undefined}>
               <ParamField def={d} value={values[d.key] ?? d.default} onChange={(v) => request([[d, v]])} />
               {d.key === SELFTEST_KEY && recheck && (
-                <div className={`mt-2 ${NOTICE_BOX}`}>
-                  <span className="flex-1">需要重新检测设备，新的通过标准才会生效。</span>
+                <div className="notice-box mt-2">
+                  <span className="flex-1">{t('settings.newThreshold')}</span>
                   <button type="button" className="flex-shrink-0 font-medium hover:underline" onClick={onDevice}>
-                    前往检测
+                    {t('settings.goTest')}
                   </button>
                 </div>
               )}
@@ -123,9 +123,9 @@ export default function ParamsTab({ group, defs, values, setParam, onDevice, foc
 
       {pending && (
         <ConfirmDialog
-          title="重建索引"
+          title={t('data.rebuildIndex')}
           message={rebuildConfirmText(pending)}
-          confirmText="修改并重建"
+          confirmText={t('settings.rebuild')}
           onConfirm={confirm}
           onCancel={cancel}
         />

@@ -1,27 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { useTooltip } from '../hooks/useTooltip'
 import ViewportTooltip from './ViewportTooltip'
 
-/** 悬停或聚焦时在上方显示文字说明的包装，用于只有图标的状态、标签 */
+/** 气泡里的长路径可换行 */
+const WRAP_CLASS = 'max-w-[min(36rem,calc(100vw-16px))] whitespace-normal break-all'
+
+/** 悬停、键盘聚焦或触屏长按时在上方显示文字说明的包装，用于只有图标的状态、标签 */
 export default function Tip({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
-  const [visible, setVisible] = useState(false)
+  const tooltip = useTooltip({ longPress: true })
   return (
-    <span
-      tabIndex={0}
-      aria-label={label}
-      onMouseEnter={() => setVisible(true)}
-      onMouseLeave={() => setVisible(false)}
-      onFocus={() => setVisible(true)}
-      onBlur={() => setVisible(false)}
-      className={`relative inline-flex items-center outline-none ${className}`}
-    >
+    <span tabIndex={0} aria-label={label} {...tooltip.handlers} className={`relative inline-flex items-center outline-none ${className}`}>
       {children}
-      <ViewportTooltip visible={visible} className="whitespace-nowrap">{label}</ViewportTooltip>
+      <ViewportTooltip {...tooltip.tooltipProps} className="whitespace-nowrap">{label}</ViewportTooltip>
     </span>
   )
 }
-
-/** 触屏长按多久显示气泡（毫秒） */
-const LONG_PRESS_MS = 500
 
 /**
  * 放在按钮、截断文字等元素内部，悬停或键盘聚焦该元素时显示说明气泡；不包一层元素，不影响定位与布局。
@@ -30,68 +23,39 @@ const LONG_PRESS_MS = 500
  */
 export function HoverTip({ label, wrap, hide, longPress }: { label: ReactNode; wrap?: boolean; hide?: boolean; longPress?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
-  const [visible, setVisible] = useState(false)
+  const tooltip = useTooltip({ longPress })
+  // 原生监听只在挂载时登记一次，事件处理每次渲染都取最新的
+  const handlers = useRef(tooltip.handlers)
+  handlers.current = tooltip.handlers
 
   useEffect(() => {
     const el = ref.current?.parentElement
     if (!el) return
-    const show = () => setVisible(true)
-    const hide = () => setVisible(false)
-    // 触屏轻点时浏览器会补发 mouseenter，而 mouseleave 要等点到别处才有；轻点后的 click 收起气泡，长按没有 click，气泡照常留着
-    let touch = false
-    const down = (e: PointerEvent) => {
-      touch = e.pointerType === 'touch'
-    }
-    const tapped = () => touch && hide()
-    // 鼠标点击也会聚焦按钮，只在键盘聚焦时显示
-    const focus = () => el.matches(':focus-visible') && show()
-    el.addEventListener('pointerdown', down)
-    el.addEventListener('click', tapped)
-    el.addEventListener('mouseenter', show)
-    el.addEventListener('mouseleave', hide)
-    el.addEventListener('focus', focus)
-    el.addEventListener('blur', hide)
-    let timer: number | undefined
-    let pressed = false
-    const clear = () => window.clearTimeout(timer)
-    const start = () => {
-      clear()
-      pressed = false
-      timer = window.setTimeout(() => {
-        pressed = true
-        show()
-      }, LONG_PRESS_MS)
-    }
-    const end = (e: TouchEvent) => {
-      clear()
-      if (pressed && e.cancelable) e.preventDefault()
-      pressed = false
-    }
-    if (longPress) {
-      el.addEventListener('touchstart', start, { passive: true })
-      el.addEventListener('touchmove', clear, { passive: true })
-      el.addEventListener('touchend', end)
-      el.addEventListener('touchcancel', clear)
-    }
+    const h = () => handlers.current
+    const listeners: [string, (e: never) => void, AddEventListenerOptions?][] = [
+      ['mouseenter', () => h().onMouseEnter()],
+      ['mouseleave', () => h().onMouseLeave()],
+      ['focus', (e: FocusEvent) => h().onFocus(e)],
+      ['blur', () => h().onBlur()],
+      ['pointerdown', (e: PointerEvent) => h().onPointerDown(e)],
+      ['click', () => h().onClick()],
+      ['mousedown', (e: MouseEvent) => h().onMouseDownCapture(e), { capture: true }],
+      ['click', (e: MouseEvent) => h().onClickCapture(e), { capture: true }],
+      ['touchstart', (e: TouchEvent) => h().onTouchStart(e), { passive: true }],
+      ['touchmove', (e: TouchEvent) => h().onTouchMove(e), { passive: true }],
+      ['touchend', (e: TouchEvent) => h().onTouchEnd(e)],
+      ['touchcancel', () => h().onTouchCancel()],
+    ]
+    for (const [type, fn, opts] of listeners) el.addEventListener(type, fn as EventListener, opts)
     return () => {
-      clear()
-      el.removeEventListener('pointerdown', down)
-      el.removeEventListener('click', tapped)
-      el.removeEventListener('mouseenter', show)
-      el.removeEventListener('mouseleave', hide)
-      el.removeEventListener('focus', focus)
-      el.removeEventListener('blur', hide)
-      el.removeEventListener('touchstart', start)
-      el.removeEventListener('touchmove', clear)
-      el.removeEventListener('touchend', end)
-      el.removeEventListener('touchcancel', clear)
+      for (const [type, fn, opts] of listeners) el.removeEventListener(type, fn as EventListener, opts)
     }
-  }, [longPress])
+  }, [])
 
   return (
     <>
       <span ref={ref} className="hidden" aria-hidden />
-      <ViewportTooltip visible={visible && !hide} className={wrap ? 'max-w-[min(36rem,calc(100vw-16px))] whitespace-normal break-all' : 'whitespace-nowrap'}>{label}</ViewportTooltip>
+      <ViewportTooltip visible={tooltip.visible && !hide} onDismiss={tooltip.dismiss} className={wrap ? WRAP_CLASS : 'whitespace-nowrap'}>{label}</ViewportTooltip>
     </>
   )
 }

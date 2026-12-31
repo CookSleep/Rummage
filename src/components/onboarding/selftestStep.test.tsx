@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { DeviceSpeed, Estimate, ParamDef } from '../../types'
 
 import { button, click, device, dialog, flush, mockCore, render, selftest, text } from '../../test/tauri'
-import { SPEED_STALE_TEXT } from '../../lib/device'
+import { t } from '../../i18n'
 import EstimateStep from './EstimateStep'
 import SelftestStep from './SelftestStep'
 
@@ -36,14 +36,14 @@ describe('SelftestStep 测速结果', () => {
     expect(text()).toContain('15.0 s')
     expect(document.querySelector('[aria-label="按当前设置，每张图片约 15.0 s"]')).not.toBeNull()
     expect(document.querySelector('[aria-label="按当前设置，每段文本约 400 ms"]')).not.toBeNull()
-    expect(text()).not.toContain(SPEED_STALE_TEXT)
+    expect(text()).not.toContain(t('devices.outdated'))
   })
 
   it('测速用到的参数改过时提示耗时是修改前的，不重新检测', async () => {
     const calls = mockCore({ get_params: () => ({ ...VALUES, image_tokens: 560 }) })
     render(<SelftestStep selftest={TESTED} model cpu text="" />)
     await flush()
-    expect(text()).toContain(SPEED_STALE_TEXT)
+    expect(text()).toContain(t('devices.outdated'))
     expect(document.querySelector('[aria-label="按修改前的设置，每张图片约 15.0 s"]')).not.toBeNull()
     expect(calls.some((c) => c.cmd === 'run_selftest')).toBe(false)
   })

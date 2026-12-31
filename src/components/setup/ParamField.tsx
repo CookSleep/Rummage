@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { t, useLanguage } from '../../i18n'
 import type { ParamDef, ParamValue } from '../../types'
 import { describeParam, parseParamInput, type NumberKind } from '../../lib/params'
+import { ROW_DESC, ROW_LABEL } from '../../lib/uiClasses'
 import { ResetIcon } from '../icons'
 import Select from '../Select'
 import { HoverTip } from '../Tip'
 import ViewportTooltip from '../ViewportTooltip'
 import Toggle from './Toggle'
-import { ROW_DESC, ROW_LABEL } from './styles'
 
 interface Props {
   def: ParamDef
@@ -19,6 +20,7 @@ interface Props {
  * 数字在失焦或回车时提交；输入无效时在输入框上方以气泡说明原因，回车不提交，失焦则恢复为已保存的值
  */
 export default function ParamField({ def, value, onChange }: Props) {
+  useLanguage()
   const [text, setText] = useState(String(value))
   const [invalid, setInvalid] = useState('')
   // Esc 放弃编辑时跳过随后失焦触发的提交：失焦在同一事件中发生，状态还没更新
@@ -60,7 +62,7 @@ export default function ParamField({ def, value, onChange }: Props) {
       <Toggle checked={value === true} onChange={onChange} label={def.label} />
     ) : 'Named' in kind ? (
       <div className="min-w-0">
-        <Select value={value as number} onChange={onChange} options={kind.Named.options.map(([v, label]) => ({ label: kind.Named.unit ? `${label}（${v} ${kind.Named.unit}）` : label, value: v }))} />
+        <Select value={value as number} onChange={onChange} options={kind.Named.options.map(([v, label]) => ({ label: kind.Named.unit ? t('settings.option', { label, value: v, unit: kind.Named.unit }) : label, value: v }))} />
       </div>
     ) : (
       <span className="relative inline-flex shrink-0">
@@ -93,7 +95,7 @@ export default function ParamField({ def, value, onChange }: Props) {
           spellCheck={false}
           aria-label={def.label}
           aria-invalid={Boolean(invalid)}
-          className={`w-28 rounded-xl border bg-black/[0.04] px-3 py-1.5 text-xs text-gray-700 outline-none transition dark:bg-white/[0.06] dark:text-gray-200 ${invalid ? 'border-red-300 dark:border-red-500/50' : 'border-transparent focus:border-blue-300 dark:focus:border-blue-500/50'}`}
+          className={`w-28 rounded-xl border bg-fill px-3 py-1.5 text-xs text-fg-body outline-none transition ${invalid ? 'border-red-300 dark:border-red-500/50' : 'border-transparent focus:border-focus-line'}`}
         />
         <ViewportTooltip visible={Boolean(invalid)} className="whitespace-nowrap">{invalid}</ViewportTooltip>
       </span>
@@ -105,7 +107,7 @@ export default function ParamField({ def, value, onChange }: Props) {
     <div className="block">
       {/* 手机宽度下输入框与下拉菜单一律放到名称下方，同一页的各项对齐；开关窄，留在名称右侧 */}
       <div className="mb-1 flex items-center justify-between gap-3 max-sm:flex-wrap max-sm:gap-y-1.5">
-        <span className={`min-w-0 truncate max-sm:whitespace-normal ${kind === 'Bool' ? '' : 'max-sm:basis-full'} ${ROW_LABEL}`}>{def.label}</span>
+        <span className={`min-w-0 whitespace-normal ${kind === 'Bool' ? '' : 'max-sm:basis-full'} ${ROW_LABEL}`}>{def.label}</span>
         {/* 控件最多占六成宽，过长的选项在下拉菜单中截断 */}
         <div className="flex min-w-0 max-w-[60%] items-center gap-1.5 max-sm:max-w-full">
           {control}
@@ -113,11 +115,11 @@ export default function ParamField({ def, value, onChange }: Props) {
             type="button"
             disabled={isDefault}
             onClick={() => onChange(def.default)}
-            aria-label={`${def.label}恢复默认`}
-            className="shrink-0 rounded-full p-1 text-gray-400 transition hover:bg-black/5 hover:text-gray-600 disabled:pointer-events-none disabled:opacity-30 dark:hover:bg-white/10 dark:hover:text-gray-200"
+            aria-label={t('settings.resetField', { label: def.label })}
+            className="btn-icon shrink-0 rounded-full p-1 disabled:pointer-events-none disabled:opacity-30"
           >
             <ResetIcon className="h-3.5 w-3.5" />
-            <HoverTip label="恢复默认" />
+            <HoverTip label={t('settings.reset')} />
           </button>
         </div>
       </div>

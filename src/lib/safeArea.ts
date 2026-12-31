@@ -19,5 +19,5 @@ export function installSafeArea() {
       const style = document.documentElement.style
       for (const side of ['top', 'right', 'bottom', 'left'] as const) style.setProperty(`--safe-area-inset-${side}`, `${s[side]}px`)
     })
-    .catch((err) => console.warn('无法读取安全区：', err))
+    .catch((err) => console.warn('Could not read safe area', err))
 }

@@ -13,6 +13,46 @@
   --primary-foreground: 0 0% 100%;
   --sidebar: 240 5% 96%;
   --sidebar-foreground: 240 10% 10%;
+  /* 底层卡片、输入框、次要按钮用 fill，可点的行悬停用 fill-subtle，按钮悬停用 fill-hover */
+  --fill-subtle: rgb(0 0 0 / 0.03);
+  --fill: rgb(0 0 0 / 0.04);
+  --fill-hover: rgb(0 0 0 / 0.07);
+  /* 弹窗与弹出菜单的半透明底色 */
+  --surface: rgb(255 255 255 / 0.95);
+  --popover: rgb(255 255 255 / 0.95);
+  /* 不透明的卡片底色（结果卡片） */
+  --card: rgb(255 255 255);
+  /* 图片占位等凹陷区域 */
+  --sunken: rgb(244 244 245);
+  --backdrop: rgb(0 0 0 / 0.25);
+  /* 页面底色（RGB 通道），也用于顶部吸附栏的半透明底 */
+  --chrome: 250 250 250;
+  /* 浮层外圈的细线 */
+  --edge: rgb(0 0 0 / 0.05);
+  /* 卡片行、列表项之间的分隔线 */
+  --line: rgb(0 0 0 / 0.05);
+  --focus-line: rgb(147 197 253);
+  --shadow-float: 0 8px 30px rgb(0 0 0 / 0.12);
+  --shadow-modal: 0 8px 40px rgb(0 0 0 / 0.12);
+  /* 灰阶文字色，取 zinc 色板的 RGB 通道 */
+  --fg: 39 39 42;
+  --fg-body: 63 63 70;
+  --fg-secondary: 82 82 91;
+  --fg-muted: 113 113 122;
+  --fg-faint: 161 161 170;
+  /* 状态色浅底 */
+  --tint-blue: rgb(59 130 246 / 0.08);
+  --tint-blue-strong: rgb(219 234 254);
+  --tint-red: rgb(239 68 68 / 0.1);
+  --tint-green: rgb(34 197 94 / 0.1);
+  --tint-amber: rgb(245 158 11 / 0.1);
+  /* 状态文字色（RGB 通道） */
+  --tone-blue: 37 99 235;
+  --tone-red: 220 38 38;
+  --tone-green: 22 163 74;
+  --tone-amber: 217 119 6;
+  /* 危险操作按钮的悬停底色 */
+  --danger-hover: rgb(239 68 68 / 0.1);
   /* 字体由 src/lib/fonts.ts 按字体模式覆盖并按需加载字体文件，这里是脚本运行前的初始值 */
   --font-ui-sans: 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'Maple Mono NF CN', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
@@ -63,6 +103,35 @@ img {
     --primary-foreground: 0 0% 100%;
     --sidebar: 240 5% 12%;
     --sidebar-foreground: 0 0% 98%;
+    --fill-subtle: rgb(255 255 255 / 0.04);
+    --fill: rgb(255 255 255 / 0.06);
+    --fill-hover: rgb(255 255 255 / 0.1);
+    --surface: rgb(24 24 27 / 0.95);
+    --popover: rgb(39 39 42 / 0.95);
+    --card: rgb(24 24 27);
+    --sunken: rgb(0 0 0 / 0.2);
+    --backdrop: rgb(0 0 0 / 0.45);
+    --chrome: 9 9 11;
+    --edge: rgb(255 255 255 / 0.1);
+    --line: rgb(255 255 255 / 0.06);
+    --focus-line: rgb(59 130 246 / 0.5);
+    --shadow-float: 0 8px 30px rgb(0 0 0 / 0.4);
+    --shadow-modal: 0 8px 40px rgb(0 0 0 / 0.4);
+    --fg: 244 244 245;
+    --fg-body: 228 228 231;
+    --fg-secondary: 212 212 216;
+    --fg-muted: 161 161 170;
+    --fg-faint: 113 113 122;
+    --tint-blue: rgb(59 130 246 / 0.12);
+    --tint-blue-strong: rgb(59 130 246 / 0.2);
+    --tint-red: rgb(239 68 68 / 0.14);
+    --tint-green: rgb(34 197 94 / 0.14);
+    --tint-amber: rgb(245 158 11 / 0.14);
+    --tone-blue: 96 165 250;
+    --tone-red: 248 113 113;
+    --tone-green: 74 222 128;
+    --tone-amber: 251 191 36;
+    --danger-hover: rgb(239 68 68 / 0.16);
   }
 }
 
@@ -98,9 +167,111 @@ img {
   ::-webkit-scrollbar-thumb:hover { background: #52525b; }
 }
 
-/* 弹窗外层的留白（同 p-4），再让出安全区 */
-.modal-pad {
-  padding: calc(1rem + var(--safe-top)) calc(1rem + var(--safe-right)) calc(1rem + var(--safe-bottom)) calc(1rem + var(--safe-left));
+/* 公共组件样式：写在 components 层，使用处的工具类（尺寸、圆角、间距）可以覆盖 */
+@layer components {
+  /* 弹窗居中外框：外层留白同 p-4，再让出安全区 */
+  .modal-shell {
+    @apply fixed inset-0 flex items-center justify-center;
+    padding: calc(1rem + var(--safe-top)) calc(1rem + var(--safe-right)) calc(1rem + var(--safe-bottom)) calc(1rem + var(--safe-left));
+  }
+
+  /* 弹窗背景遮罩 */
+  .modal-backdrop {
+    @apply absolute inset-0 bg-backdrop backdrop-blur-md;
+    animation: overlay-in 0.2s ease-out both;
+  }
+
+  /* 弹窗面板：半透明底色、高光描边、外圈细线和阴影 */
+  .modal-panel {
+    @apply relative z-10 rounded-3xl border border-white/50 bg-surface shadow-modal ring-1 ring-edge backdrop-blur-xl dark:border-white/[0.08];
+  }
+
+  /* 弹窗右上角的关闭按钮 */
+  .modal-close {
+    @apply shrink-0 rounded-full p-1 text-fg-faint transition hover:bg-fill hover:text-fg-secondary;
+  }
+
+  /* 下拉菜单与弹出层的表面 */
+  .popover-panel {
+    @apply border border-transparent bg-popover shadow-float ring-1 ring-edge backdrop-blur-xl;
+  }
+
+  /* 在填充底上凸起的白块：图标方块、卡片里的小按钮 */
+  .raised {
+    @apply bg-white shadow-sm dark:bg-white/[0.08] dark:shadow-none;
+  }
+
+  /* 按钮默认为常规尺寸，加 .btn-sm 为卡片、弹出层里的小号 */
+  .btn-primary {
+    @apply rounded-xl bg-blue-500 px-4 py-2 text-sm font-medium text-white transition duration-200 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary:hover:where(:not(:disabled):not([aria-disabled="true"])) {
+    @apply bg-blue-600;
+  }
+
+  .btn-secondary {
+    @apply rounded-xl border border-transparent bg-fill px-4 py-2 text-sm text-fg-secondary transition duration-200 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary:hover:where(:not(:disabled):not([aria-disabled="true"])) {
+    @apply bg-fill-hover;
+  }
+
+  .btn-danger {
+    @apply rounded-xl bg-red-500 px-4 py-2 text-sm font-medium text-white transition duration-200 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-danger:hover:where(:not(:disabled):not([aria-disabled="true"])) {
+    @apply bg-red-600;
+  }
+
+  .btn-sm {
+    @apply rounded-lg px-3 py-1.5 text-xs;
+  }
+
+  /* 卡片里的小按钮：凸起的白块 */
+  .btn-raised {
+    @apply raised rounded-lg px-3 py-1.5 text-xs font-medium text-fg-body transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-raised:hover:where(:not(:disabled):not([aria-disabled="true"])) {
+    @apply bg-gray-50 dark:bg-white/[0.12];
+  }
+
+  /* 卡片里的危险操作按钮：底色同 .btn-raised，文字为红色 */
+  .btn-raised-danger {
+    @apply raised rounded-lg px-3 py-1.5 text-xs font-medium text-red-600 transition disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400;
+  }
+
+  .btn-raised-danger:hover:where(:not(:disabled):not([aria-disabled="true"])) {
+    @apply bg-danger-hover;
+  }
+
+  /* 只有图标的按钮（行尾操作、清空、复制），内边距由使用处给出 */
+  .btn-icon {
+    @apply rounded-lg text-fg-faint transition hover:bg-fill-hover hover:text-fg-secondary disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  /* 填充底的输入框 */
+  .input-field {
+    @apply w-full rounded-xl border border-transparent bg-fill px-3 py-2 text-sm text-fg-body outline-none transition duration-200 placeholder:text-fg-faint focus:border-focus-line;
+  }
+
+  /* 列表卡片，行之间以细线分隔 */
+  .card {
+    @apply divide-y divide-line overflow-hidden rounded-2xl border border-transparent bg-fill;
+  }
+
+  /* 行首的图标方块 */
+  .icon-tile {
+    @apply raised flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-secondary;
+  }
+
+  /* 提示框（通知、需要注意的状态） */
+  .notice-box {
+    @apply flex items-start gap-2 rounded-xl bg-tint-amber px-3 py-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-400/90;
+  }
 }
 
 /* 弹窗与下拉菜单的动画 */

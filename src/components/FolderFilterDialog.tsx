@@ -1,17 +1,18 @@
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
+import { getLanguage, t, useLanguage } from '../i18n'
 import type { FolderFilter, FolderFilterEntry, PickedFolder, RootInfo } from '../types'
 import { errorMessage } from '../lib/errors'
 import { folderScope } from '../lib/filter'
 import { abbreviatePath, folderName } from '../lib/format'
-import { useEscape } from '../hooks/useEscape'
+import { useModalLayer } from '../hooks/useModalLayer'
 import Checkbox from './Checkbox'
 import ConfirmDialog from './ConfirmDialog'
 import { BroomIcon, ChevronDownIcon, CloseIcon, PlusIcon } from './icons'
-import { BUTTON, PRIMARY_BUTTON, ROW_ICON_BUTTON } from './onboarding/styles'
+import ModalFrame from './ModalFrame'
 import { HoverTip } from './Tip'
 import { showToast } from './Toast'
+import TooltipButton from './TooltipButton'
 
 interface Props {
   roots: RootInfo[]
@@ -30,6 +31,7 @@ type Pending = { root: RootInfo; picked: PickedFolder }
  * 改动只在草稿中，点“保存”才写入后台服务；取消、Esc 或点遮罩丢弃。样式沿用 FailedFilesDialog 的玻璃面板
  */
 export default function FolderFilterDialog({ roots, filter, onSaved, onClose }: Props) {
+  useLanguage()
   const [entries, setEntries] = useState<FolderFilterEntry[]>(() => [
     ...roots.map((r) => ({ rootId: r.id, rel: '', checked: filter.entries.some((e) => e.rootId === r.id && !e.rel && e.checked) })),
     ...filter.entries.filter((e) => e.rel && roots.some((r) => r.id === e.rootId)),
@@ -39,7 +41,7 @@ export default function FolderFilterDialog({ roots, filter, onSaved, onClose }: 
   const [pending, setPending] = useState<Pending | null>(null)
   const [busy, setBusy] = useState(false)
 
-  useEscape(onClose, !pending)
+  useModalLayer(onClose, { enabled: !pending })
 
   const isChecked = (rootId: number, rel: string) => entries.some((e) => e.rootId === rootId && e.rel === rel && e.checked)
   const setChecked = (rootId: number, rel: string, checked: boolean) => setEntries((prev) => prev.map((e) => (e.rootId === rootId && e.rel === rel ? { ...e, checked } : e)))
@@ -64,8 +66,8 @@ export default function FolderFilterDialog({ roots, filter, onSaved, onClose }: 
         add(root, picked)
       })
       .catch((err) => {
-        console.warn('无法选择子文件夹：', err)
-        showToast(errorMessage(err, '无法选择子文件夹，请稍后再试'), 'error')
+        console.warn('Could not select subfolder', err)
+        showToast(errorMessage(err, t('filter.pickFailed')), 'error')
       })
       .finally(() => setBusy(false))
   }
@@ -79,177 +81,161 @@ export default function FolderFilterDialog({ roots, filter, onSaved, onClose }: 
     invoke('set_folder_filter', { custom: next.custom, entries: next.entries })
       .then(() => onSaved(next))
       .catch((err) => {
-        console.warn('无法保存文件夹筛选：', err)
-        showToast(errorMessage(err, '无法保存文件夹筛选，请稍后再试'), 'error')
+        console.warn('Could not save folder filter', err)
+        showToast(errorMessage(err, t('filter.saveFailed')), 'error')
       })
       .finally(() => setBusy(false))
   }
 
-  return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-center justify-center modal-pad" onClick={onClose}>
-      <div className="absolute inset-0 animate-overlay-in bg-black/20 backdrop-blur-md dark:bg-black/40" />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="选择要搜索的文件夹"
-        className="relative z-10 flex max-h-[min(640px,100%)] w-full max-w-md animate-confirm-in flex-col rounded-3xl border border-white/50 bg-white/90 shadow-[0_8px_40px_rgb(0,0,0,0.12)] ring-1 ring-black/5 backdrop-blur-xl dark:border-white/[0.08] dark:bg-gray-900/90 dark:shadow-[0_8px_40px_rgb(0,0,0,0.4)] dark:ring-white/10"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex shrink-0 items-center justify-between gap-4 px-6 pb-3 pt-6">
-          <h3 className="text-base font-bold text-gray-800 dark:text-gray-100">选择要搜索的文件夹</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="shrink-0 rounded-full p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-white/[0.06] dark:hover:text-gray-200"
-            aria-label="关闭"
-          >
-            <CloseIcon className="h-5 w-5" />
-          </button>
-        </div>
+  return (
+    <ModalFrame label={t('filter.select')} className="max-h-[min(640px,100%)] max-w-md animate-confirm-in" onBackdrop={onClose}>
+      <div className="flex shrink-0 items-center justify-between gap-4 px-6 pb-3 pt-6">
+        <h3 className="text-base font-bold text-fg">{t('filter.select')}</h3>
+        <button
+          type="button"
+          onClick={onClose}
+          className="modal-close"
+          aria-label={t('common.close')}
+        >
+          <CloseIcon className="h-5 w-5" />
+        </button>
+      </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 [scrollbar-gutter:stable]">
-          {roots.map((root) => {
-            const name = folderName(root.path)
-            const open = expanded.has(root.id)
-            const rootOn = isChecked(root.id, '')
-            const base = `${root.path.replace(/[\\/]+$/, '')}${root.path.includes('\\') ? '\\' : '/'}`
-            const subs = entries.filter((e) => e.rootId === root.id && e.rel).sort((a, b) => a.rel.localeCompare(b.rel, 'zh-CN'))
-            const clearLabel = `清除「${name}」中的勾选`
-            const toggleLabel = open ? '收起子文件夹' : '展开子文件夹'
-            const narrowed = rootOn && subs.some((s) => s.checked)
-            return (
-              <div key={root.id} className="border-b border-black/[0.05] py-1 last:border-b-0 dark:border-white/[0.06]">
-                <div className="flex min-h-10 items-center gap-1">
-                  <div className="min-w-0 flex-1">
-                    <Checkbox
-                      checked={rootOn}
-                      onChange={(on) => setChecked(root.id, '', on)}
-                      label={
-                        <span className="[overflow-wrap:anywhere]">
-                          {name}
-                          <HoverTip label={abbreviatePath(root.path)} wrap />
-                        </span>
-                      }
-                    />
-                  </div>
-                  {narrowed && <span className="shrink-0 text-xs text-gray-400 dark:text-gray-500">仅子文件夹</span>}
-                  <button
-                    type="button"
-                    aria-label={clearLabel}
-                    onClick={() => setEntries((prev) => prev.map((e) => (e.rootId === root.id ? { ...e, checked: false } : e)))}
-                    className={`relative ${ROW_ICON_BUTTON}`}
-                  >
-                    <BroomIcon className="h-4 w-4" />
-                    <HoverTip label={clearLabel} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={toggleLabel}
-                    aria-expanded={open}
-                    onClick={() =>
-                      setExpanded((prev) => {
-                        const next = new Set(prev)
-                        if (open) next.delete(root.id)
-                        else next.add(root.id)
-                        return next
-                      })
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 [scrollbar-gutter:stable]">
+        {roots.map((root) => {
+          const name = folderName(root.path)
+          const open = expanded.has(root.id)
+          const rootOn = isChecked(root.id, '')
+          const base = `${root.path.replace(/[\\/]+$/, '')}${root.path.includes('\\') ? '\\' : '/'}`
+          const subs = entries.filter((e) => e.rootId === root.id && e.rel).sort((a, b) => a.rel.localeCompare(b.rel, getLanguage()))
+          const clearLabel = t('filter.clearIn', { name })
+          const toggleLabel = open ? t('filter.collapse') : t('filter.expand')
+          const narrowed = rootOn && subs.some((s) => s.checked)
+          return (
+            <div key={root.id} className="border-b border-line py-1 last:border-b-0">
+              <div className="flex min-h-10 items-center gap-1">
+                <div className="min-w-0 flex-1">
+                  <Checkbox
+                    checked={rootOn}
+                    onChange={(on) => setChecked(root.id, '', on)}
+                    label={
+                      <span className="[overflow-wrap:anywhere]">
+                        {name}
+                        <HoverTip label={abbreviatePath(root.path)} wrap />
+                      </span>
                     }
-                    className={`relative ${ROW_ICON_BUTTON}`}
+                  />
+                </div>
+                {narrowed && <span className="shrink-0 text-xs text-fg-faint">{t('filter.onlySubs')}</span>}
+                <TooltipButton
+                  tooltip={clearLabel}
+                  onClick={() => setEntries((prev) => prev.map((e) => (e.rootId === root.id ? { ...e, checked: false } : e)))}
+                  className="btn-icon relative p-1.5"
+                >
+                  <BroomIcon className="h-4 w-4" />
+                </TooltipButton>
+                <TooltipButton
+                  tooltip={toggleLabel}
+                  aria-expanded={open}
+                  onClick={() =>
+                    setExpanded((prev) => {
+                      const next = new Set(prev)
+                      if (open) next.delete(root.id)
+                      else next.add(root.id)
+                      return next
+                    })
+                  }
+                  className="btn-icon relative p-1.5"
+                >
+                  <ChevronDownIcon className={`h-4 w-4 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+                </TooltipButton>
+              </div>
+              {open && (
+                <div className="pb-1 pl-6">
+                  {subs.map((sub) => (
+                    <div key={sub.rel} className="flex min-h-10 items-center gap-1">
+                      <div className="min-w-0 flex-1">
+                        <Checkbox
+                          checked={sub.checked}
+                          disabled={!rootOn}
+                          onChange={(on) => setChecked(root.id, sub.rel, on)}
+                          label={
+                            <span className="[overflow-wrap:anywhere]">
+                              {sub.rel}
+                              <HoverTip label={rootOn ? abbreviatePath(base + sub.rel) : t('filter.requires', { name })} wrap />
+                            </span>
+                          }
+                        />
+                      </div>
+                      <TooltipButton
+                        tooltip={t('filter.remove')}
+                        onClick={() => setEntries((prev) => prev.filter((e) => e !== sub))}
+                        className="btn-icon relative p-1.5"
+                      >
+                        <CloseIcon className="h-4 w-4" />
+                      </TooltipButton>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => pick(root)}
+                    className="-ml-1.5 flex items-center gap-2 rounded-lg px-1.5 py-2 text-[13px] text-fg-muted transition hover:bg-fill hover:text-fg-body disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <ChevronDownIcon className={`h-4 w-4 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
-                    <HoverTip label={toggleLabel} />
+                    <PlusIcon className="h-4 w-4" />
+                    {t('filter.addSub')}
                   </button>
                 </div>
-                {open && (
-                  <div className="pb-1 pl-6">
-                    {subs.map((sub) => (
-                      <div key={sub.rel} className="flex min-h-10 items-center gap-1">
-                        <div className="min-w-0 flex-1">
-                          <Checkbox
-                            checked={sub.checked}
-                            disabled={!rootOn}
-                            onChange={(on) => setChecked(root.id, sub.rel, on)}
-                            label={
-                              <span className="[overflow-wrap:anywhere]">
-                                {sub.rel}
-                                <HoverTip label={rootOn ? abbreviatePath(base + sub.rel) : `勾选「${name}」后生效`} wrap />
-                              </span>
-                            }
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          aria-label="从列表中移除"
-                          onClick={() => setEntries((prev) => prev.filter((e) => e !== sub))}
-                          className={`relative ${ROW_ICON_BUTTON}`}
-                        >
-                          <CloseIcon className="h-4 w-4" />
-                          <HoverTip label="从列表中移除" />
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => pick(root)}
-                      className="-ml-1.5 flex items-center gap-2 rounded-lg px-1.5 py-2 text-[13px] text-gray-500 transition hover:bg-black/[0.04] hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-white/[0.06] dark:hover:text-gray-200"
-                    >
-                      <PlusIcon className="h-4 w-4" />
-                      添加子文件夹
-                    </button>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-
-        <div className="flex shrink-0 gap-2 px-6 pb-6 pt-4">
-          <button type="button" className={`whitespace-nowrap max-sm:px-3 ${BUTTON}`} onClick={() => setEntries((prev) => prev.map((e) => ({ ...e, checked: false })))}>
-            清除勾选
-          </button>
-          <button type="button" className={`ml-auto whitespace-nowrap max-sm:px-3 ${BUTTON}`} onClick={onClose}>
-            取消
-          </button>
-          {/* 不用 disabled：禁用的按钮收不到悬停，气泡出不来 */}
-          <button
-            type="button"
-            aria-disabled={!anyChecked || undefined}
-            disabled={busy}
-            onClick={save}
-            className={`relative whitespace-nowrap max-sm:px-3 ${PRIMARY_BUTTON} ${anyChecked ? '' : 'cursor-not-allowed opacity-50'}`}
-          >
-            保存
-            {!anyChecked && <HoverTip label="至少勾选一个文件夹" />}
-          </button>
-        </div>
-
-        {/* 放在面板内：点遮罩取消时不连带关闭本弹窗 */}
-        {pending?.picked.status === 'outside' && (
-          <ConfirmDialog
-            title={`请选择「${folderName(pending.root.path)}」中的文件夹`}
-            message={`「${pending.picked.path}」不在「${folderName(pending.root.path)}」中。`}
-            confirmText="重新选择"
-            onConfirm={() => pick(pending.root)}
-            onCancel={() => setPending(null)}
-          />
-        )}
-        {pending?.picked.status === 'empty' && (
-          <ConfirmDialog
-            title="此文件夹中暂无已索引的文件"
-            message={'可能是空文件夹、其中的文件都被排除规则排除，或者还在扫描。\n\n仍可添加，建立索引后即可搜到其中的文件。'}
-            confirmText="仍然添加"
-            hideCancel
-            extra={{ label: '重新选择', onClick: () => pick(pending.root) }}
-            onConfirm={() => {
-              add(pending.root, pending.picked)
-              setPending(null)
-            }}
-            onCancel={() => setPending(null)}
-          />
-        )}
+              )}
+            </div>
+          )
+        })}
       </div>
-    </div>,
-    document.body,
+
+      <div className="flex shrink-0 gap-2 px-6 pb-6 pt-4">
+        <button type="button" className="btn-secondary whitespace-nowrap max-sm:px-3" onClick={() => setEntries((prev) => prev.map((e) => ({ ...e, checked: false })))}>
+          {t('filter.clear')}
+        </button>
+        <button type="button" className="btn-secondary ml-auto whitespace-nowrap max-sm:px-3" onClick={onClose}>
+          {t('common.cancel')}
+        </button>
+        {/* 不用 disabled：禁用的按钮收不到悬停，气泡出不来 */}
+        <button
+          type="button"
+          aria-disabled={!anyChecked || undefined}
+          disabled={busy}
+          onClick={save}
+          className={`relative whitespace-nowrap max-sm:px-3 btn-primary ${anyChecked ? '' : 'cursor-not-allowed opacity-50'}`}
+        >
+          {t('common.save')}
+          {!anyChecked && <HoverTip label={t('filter.required')} />}
+        </button>
+      </div>
+
+      {/* 放在面板内：点遮罩取消时不连带关闭本弹窗 */}
+      {pending?.picked.status === 'outside' && (
+        <ConfirmDialog
+          title={t('filter.chooseIn', { name: folderName(pending.root.path) })}
+          message={t('filter.outside', { path: pending.picked.path, name: folderName(pending.root.path) })}
+          confirmText={t('filter.reselect')}
+          onConfirm={() => pick(pending.root)}
+          onCancel={() => setPending(null)}
+        />
+      )}
+      {pending?.picked.status === 'empty' && (
+        <ConfirmDialog
+          title={t('filter.noFiles')}
+          message={t('filter.emptyReason')}
+          confirmText={t('filter.add')}
+          hideCancel
+          extra={{ label: t('filter.reselect'), onClick: () => pick(pending.root) }}
+          onConfirm={() => {
+            add(pending.root, pending.picked)
+            setPending(null)
+          }}
+          onCancel={() => setPending(null)}
+        />
+      )}
+    </ModalFrame>
   )
 }
